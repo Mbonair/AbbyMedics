@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Layer 1: Soft Drop Shadow for Medical Cross Base -->
+    <path
+        android:fillColor="#33000000"
+        android:pathData="M 44,31 H 64 C 69.5,31 74,35.5 74,41 V 46 H 79 C 84.5,46 89,50.5 89,56 V 56 C 89,61.5 84.5,66 79,66 H 74 V 71 C 74,76.5 69.5,81 64,81 H 44 C 38.5,81 34,76.5 34,71 V 66 H 29 C 23.5,66 19,61.5 19,56 V 56 C 19,50.5 23.5,46 29,46 H 34 V 41 C 34,35.5 38.5,31 44,31 Z" />
+
+    <!-- Layer 2: Pure White Medical Cross Emblem -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M 44,28 H 64 C 69.5,28 74,32.5 74,38 V 44 H 80 C 85.5,44 90,48.5 90,54 V 54 C 90,59.5 85.5,64 80,64 H 74 V 70 C 74,75.5 69.5,80 64,80 H 44 C 38.5,80 34,75.5 34,70 V 64 H 28 C 22.5,64 18,59.5 18,54 V 54 C 18,48.5 22.5,44 28,44 H 34 V 38 C 34,32.5 38.5,28 44,28 Z" />
+
+    <!-- Layer 3: Rotated Capsule Pill -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-35">
+
+        <!-- Capsule Top Half (Ice Cyan/White) -->
+        <path
+            android:fillColor="#E0F7FA"
+            android:pathData="M 43,54 V 41 C 43,34.9 47.9,30 54,30 C 60.1,30 65,34.9 65,41 V 54 Z" />
+
+        <!-- Capsule Top Specular Sheen -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillAlpha="0.65"
+            android:pathData="M 46,52 V 41 C 46,36.6 49.6,33 54,33 C 55.5,33 56.5,33.5 56.5,33.5 C 53,34.5 50,37.5 50,42 V 52 Z" />
+
+        <!-- Capsule Bottom Half (Vibrant Medical Teal) -->
+        <path
+            android:fillColor="#008099"
+            android:pathData="M 43,54 V 67 C 43,73.1 47.9,78 54,78 C 60.1,78 65,73.1 65,67 V 54 Z" />
+
+        <!-- Capsule Divider Band -->
+        <path
+            android:fillColor="#002B36"
+            android:pathData="M 42,52.5 H 66 V 55.5 H 42 Z" />
+    </group>
+
+    <!-- Layer 4: Medication Adherence Heartbeat Pulse Line -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#002B36"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 28,54 L 38,54 L 43,62 L 52,42 L 59,57 L 65,50 L 70,54 L 80,54" />
+
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#00E676"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 28,54 L 38,54 L 43,62 L 52,42 L 59,57 L 65,50 L 70,54 L 80,54" />
+</vector>
