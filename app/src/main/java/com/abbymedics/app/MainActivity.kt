@@ -2,6 +2,7 @@ package com.abbymedics.app
 
 import android.app.KeyguardManager
 import android.content.Intent
+import android.net.Uri
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +14,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.core.animateFloatAsState
@@ -326,6 +329,14 @@ class MainActivity : FragmentActivity() {
     private val database by lazy { AbbyMedicsDatabase.getInstance(applicationContext) }
     private val doseRepository by lazy { DoseRecordRepository(database.doseRecordDao()) }
 
+    private data class UpdateInfo(
+        val versionCode: Int,
+        val versionName: String,
+        val apkUrl: String,
+        val releaseNotes: String
+    )
+    private var updateInfo by mutableStateOf<UpdateInfo?>(null)
+
     private var appLockEnabled by mutableStateOf(false)
     private var screenCaptureProtectionEnabled by mutableStateOf(false)
     private var isAppAuthenticated by mutableStateOf(true)
@@ -350,6 +361,7 @@ class MainActivity : FragmentActivity() {
         WaterReminderScheduler.enable(applicationContext)
         DailyHealthTipScheduler.enable(applicationContext)
         MobileAds.initialize(this) {}
+        checkForUpdates()
         isAppAuthenticated = !appLockEnabled
         phoneSecurityAvailable = isDeviceSecure()
         credentialResultLauncher = registerForActivityResult(
@@ -492,6 +504,33 @@ class MainActivity : FragmentActivity() {
                                 TextButton(onClick = { showCongratulatoryDialog = false }) {
                                     Text("Continue")
                                 }
+                            }
+                        )
+                    }
+
+                    updateInfo?.let { info ->
+                        AlertDialog(
+                            onDismissRequest = { updateInfo = null },
+                            title = { Text("Update available (v${info.versionName})") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(info.releaseNotes)
+                                    Text("A new version of Abby Medics is ready to download.")
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        runCatching {
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.apkUrl))
+                                            startActivity(intent)
+                                        }
+                                        updateInfo = null
+                                    }
+                                ) { Text("Update now") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { updateInfo = null }) { Text("Later") }
                             }
                         )
                     }
@@ -643,6 +682,39 @@ class MainActivity : FragmentActivity() {
         if (!appLockEnabled) return
         authenticationMessage = null
         isAppAuthenticated = false
+    }
+
+    private fun checkForUpdates() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val url = java.net.URL("https://raw.githubusercontent.com/Mbonair/AbbyMedics/master/version.json")
+                val connection = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }
+                if (connection.responseCode == 200) {
+                    val jsonString = connection.inputStream.bufferedReader().use { it.readText() }
+                    val jsonObj = org.json.JSONObject(jsonString)
+                    val remoteCode = jsonObj.getInt("versionCode")
+                    val remoteName = jsonObj.getString("versionName")
+                    val apkUrl = jsonObj.getString("apkUrl")
+                    val notes = jsonObj.optString("releaseNotes", "New update available.")
+
+                    val currentCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        packageManager.getPackageInfo(packageName, 0).longVersionCode.toInt()
+                    } else {
+                        @Suppress("DEPRECATION")
+                        packageManager.getPackageInfo(packageName, 0).versionCode
+                    }
+
+                    if (remoteCode > currentCode) {
+                        withContext(Dispatchers.Main) {
+                            updateInfo = UpdateInfo(remoteCode, remoteName, apkUrl, notes)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun isDeviceSecure(): Boolean =
