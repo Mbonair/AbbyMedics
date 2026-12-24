@@ -15,8 +15,8 @@ android {
         applicationId = "com.abbymedics.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -69,4 +69,5 @@ dependencies {
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.android.gms:play-services-ads:23.6.0")
 }

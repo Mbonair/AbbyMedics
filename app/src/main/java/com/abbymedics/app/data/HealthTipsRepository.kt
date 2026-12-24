@@ -493,7 +493,7 @@ object HealthTipsRepository {
         )
     )
 
-    private val healthTipsCatalog = tipTopics.flatMapIndexed { topicIndex, tipTopic ->
+    private val healthTips2026Catalog = tipTopics.flatMapIndexed { topicIndex, tipTopic ->
         tipTopic.entries.mapIndexed { entryIndex, entry ->
             HealthTip(
                 id = "tip_${topicIndex + 1}_${entryIndex + 1}",
@@ -509,8 +509,17 @@ object HealthTipsRepository {
         }
     }
 
+    private val healthTips2027Catalog = HealthTips2027Catalog.all2027Tips
+
+    private val healthTipsCatalog = healthTips2026Catalog + healthTips2027Catalog
+
     init {
-        check(healthTipsCatalog.size == TIP_COUNT) { "Expected $TIP_COUNT reviewed health tips." }
+        check(healthTips2026Catalog.size == TIP_COUNT) {
+            "Expected $TIP_COUNT reviewed health tips for 2026."
+        }
+        check(healthTips2027Catalog.size == HealthTips2027Catalog.TIP_COUNT_2027) {
+            "Expected ${HealthTips2027Catalog.TIP_COUNT_2027} reviewed health tips for 2027."
+        }
     }
 
     val tipCount: Int get() = healthTipsCatalog.size
@@ -518,11 +527,18 @@ object HealthTipsRepository {
     fun getTodayTip(todayDateKey: String = currentTodayKey()): HealthTip {
         val date = parseDate(todayDateKey)
         val calendar = Calendar.getInstance().apply { time = date ?: Date() }
+        val year = calendar.get(Calendar.YEAR)
         val dayOfYear = calendar.get(Calendar.DAY_OF_YEAR) - 1
-        val yearOffset = (calendar.get(Calendar.YEAR) * 97) % healthTipsCatalog.size
-        // 149 is coprime with 366, so this yearly permutation visits every tip once.
-        val shuffledIndex = (dayOfYear * 149 + yearOffset) % healthTipsCatalog.size
-        return healthTipsCatalog[shuffledIndex].copy(dateKey = todayDateKey)
+        // 2027 gets its own fresh, non-repeating 366-tip set; 2026 keeps the original 366;
+        // 2028+ rotates across all 732 tips (149 is coprime with both 366 and 732).
+        val activePool = when {
+            year == 2027 -> healthTips2027Catalog
+            year <= 2026 -> healthTips2026Catalog
+            else -> healthTipsCatalog
+        }
+        val yearOffset = (year * 97) % activePool.size
+        val shuffledIndex = (dayOfYear * 149 + yearOffset) % activePool.size
+        return activePool[shuffledIndex].copy(dateKey = todayDateKey)
     }
 
     fun getAllTips(): List<HealthTip> {

@@ -32,7 +32,15 @@ data class MedicationPlanEntity(
     @ColumnInfo(defaultValue = "'PATIENT_ENTERED'")
     val planOrigin: String = PLAN_ORIGIN_PATIENT_ENTERED,
     @ColumnInfo(defaultValue = "'UNVERIFIED'")
-    val reviewStatus: String = PLAN_REVIEW_UNVERIFIED
+    val reviewStatus: String = PLAN_REVIEW_UNVERIFIED,
+    @ColumnInfo(defaultValue = "''")
+    val diagnosedCondition: String = "",
+    @ColumnInfo(defaultValue = "''")
+    val conditionStgCode: String = "",
+    @ColumnInfo(defaultValue = "NULL")
+    val conditionStgPrintedPage: Int? = null,
+    @ColumnInfo(defaultValue = "NULL")
+    val conditionStgPdfPage: Int? = null
 )
 
 @Dao

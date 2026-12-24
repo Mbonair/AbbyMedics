@@ -2,6 +2,7 @@ package com.abbymedics.app
 
 import android.app.KeyguardManager
 import android.content.Intent
+import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -14,24 +15,43 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.LocalContentColor
 
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -42,9 +62,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -54,8 +76,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AccountCircle
@@ -71,7 +97,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.lifecycleScope
 import androidx.room.withTransaction
@@ -96,7 +121,9 @@ import com.abbymedics.app.reminders.DailyHealthTipScheduler
 import com.abbymedics.app.reminders.DemoReminderScheduler
 import com.abbymedics.app.reminders.WaterReminderScheduler
 import com.abbymedics.app.ui.theme.AbbyMedicsTheme
+import com.google.android.gms.ads.MobileAds
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -105,11 +132,194 @@ import java.util.Locale
 
 private enum class AppSection(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Default.Home),
+    ACTIVITY("Activity", Icons.Default.Favorite),
     MEDICINES("Medicines", Icons.AutoMirrored.Filled.List),
     HISTORY("History", Icons.Default.DateRange),
-    CYCLE("Cycle", Icons.Default.Favorite),
+    CYCLE("Cycle", Icons.Default.DateRange),
     STG("STG", Icons.Default.Info),
     PROFILE("Profile", Icons.Default.Person)
+}
+
+@Composable
+private fun ActivityStepIcon() {
+    val color = LocalContentColor.current
+    Canvas(modifier = Modifier.size(24.dp)) {
+        val unit = size.minDimension / 24f
+        fun point(x: Float, y: Float) = Offset(x * unit, y * unit)
+        val stroke = 2f * unit
+        drawCircle(color, radius = 2f * unit, center = point(14f, 4.5f))
+        drawLine(color, point(13.4f, 7f), point(11.4f, 13f), stroke, cap = StrokeCap.Round)
+        drawLine(color, point(12.8f, 8.8f), point(8f, 7.2f), stroke, cap = StrokeCap.Round)
+        drawLine(color, point(12.8f, 8.8f), point(17f, 11.2f), stroke, cap = StrokeCap.Round)
+        drawLine(color, point(11.4f, 13f), point(7.2f, 18.2f), stroke, cap = StrokeCap.Round)
+        drawLine(color, point(11.4f, 13f), point(17.4f, 17.2f), stroke, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun CycleCalendarIcon() {
+    val color = LocalContentColor.current
+    Canvas(modifier = Modifier.size(24.dp)) {
+        val unit = size.minDimension / 24f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(3f * unit, 4.5f * unit),
+            size = Size(18f * unit, 16.5f * unit),
+            cornerRadius = CornerRadius(2f * unit, 2f * unit),
+            style = Stroke(width = 1.8f * unit)
+        )
+        drawLine(color, Offset(3.8f * unit, 9f * unit), Offset(20.2f * unit, 9f * unit), 1.8f * unit)
+        drawLine(color, Offset(8f * unit, 3f * unit), Offset(8f * unit, 6.5f * unit), 1.8f * unit, cap = StrokeCap.Round)
+        drawLine(color, Offset(16f * unit, 3f * unit), Offset(16f * unit, 6.5f * unit), 1.8f * unit, cap = StrokeCap.Round)
+        drawCircle(color, 1f * unit, Offset(8f * unit, 13f * unit))
+        drawCircle(color, 1f * unit, Offset(12f * unit, 13f * unit))
+        drawCircle(color, 1f * unit, Offset(16f * unit, 13f * unit))
+        drawCircle(color, 1f * unit, Offset(8f * unit, 17f * unit))
+        drawCircle(color, 1.3f * unit, Offset(16f * unit, 17f * unit))
+    }
+}
+
+@Composable
+private fun CinematicIntroScreen(onFinished: () -> Unit) {
+    val context = LocalContext.current
+    var revealed by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        revealed = true
+        delay(2_700)
+        closing = true
+    }
+    LaunchedEffect(closing) {
+        if (closing) {
+            delay(260)
+            onFinished()
+        }
+    }
+    DisposableEffect(context.applicationContext) {
+        val player = runCatching {
+            MediaPlayer.create(context.applicationContext, R.raw.abby_intro_theme)
+        }.getOrNull()
+        if (player != null) {
+            runCatching { player.setVolume(0.82f, 0.82f) }
+            runCatching { player.start() }
+        }
+        onDispose {
+            if (player != null) {
+                if (runCatching { player.isPlaying }.getOrDefault(false)) runCatching { player.stop() }
+                runCatching { player.release() }
+            }
+        }
+    }
+
+    val contentAlpha by animateFloatAsState(
+        targetValue = when {
+            closing -> 0f
+            revealed -> 1f
+            else -> 0f
+        },
+        animationSpec = tween(durationMillis = if (closing) 260 else 850),
+        label = "introFade"
+    )
+    val logoScale by animateFloatAsState(
+        targetValue = when {
+            closing -> 0.94f
+            revealed -> 1f
+            else -> 0.72f
+        },
+        animationSpec = tween(durationMillis = 900),
+        label = "introLogoScale"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF041923), Color(0xFF073847), Color(0xFF03141E))
+                )
+            )
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height * 0.43f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF00BFA5).copy(alpha = 0.20f * contentAlpha), Color.Transparent),
+                    center = center,
+                    radius = size.width * 0.56f
+                ),
+                radius = size.width * 0.56f,
+                center = center
+            )
+            repeat(34) { index ->
+                val x = ((index * 37) % 101) / 100f * size.width
+                val y = ((index * 53 + 17) % 97) / 100f * size.height
+                val radius = (1.1f + (index % 3) * 0.55f).dp.toPx()
+                val twinkle = (0.18f + (index % 5) * 0.055f) * contentAlpha
+                drawCircle(Color(0xFF9CF6E7).copy(alpha = twinkle), radius, Offset(x, y))
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp)
+                .alpha(contentAlpha),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Canvas(modifier = Modifier.size(194.dp).scale(logoScale)) {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    drawCircle(Color(0xFF8CF3E2).copy(alpha = 0.10f), radius = size.minDimension * 0.49f, center = center)
+                    drawCircle(Color(0xFF8CF3E2).copy(alpha = 0.42f), radius = size.minDimension * 0.43f, center = center, style = Stroke(width = 1.5.dp.toPx()))
+                    drawCircle(Color.White.copy(alpha = 0.13f), radius = size.minDimension * 0.36f, center = center, style = Stroke(width = 1.dp.toPx()))
+                }
+                Surface(
+                    shape = RoundedCornerShape(30.dp),
+                    color = Color(0xFFF5FCFF),
+                    shadowElevation = 20.dp,
+                    modifier = Modifier.size(118.dp).scale(logoScale)
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_launcher_foreground),
+                        contentDescription = "Abby Medics logo",
+                        modifier = Modifier.padding(5.dp)
+                    )
+                }
+            }
+            Text(
+                text = "ABBY MEDICS",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 3.sp,
+                color = Color.White
+            )
+            Text(
+                text = "Better Health. Brighter Tomorrow.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color(0xFFB8D8DE)
+            )
+            Box(
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .width(74.dp)
+                    .height(2.dp)
+                    .background(Color(0xFF57D8D0), CircleShape)
+            )
+        }
+
+        TextButton(
+            onClick = { closing = true },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 14.dp)
+        ) {
+            Text("Skip intro", color = Color(0xFFB8D8DE), style = MaterialTheme.typography.labelLarge)
+        }
+    }
 }
 
 class MainActivity : FragmentActivity() {
@@ -126,6 +336,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DemoReminderScheduler.missedDoseTrackingStartedAt(applicationContext)
         enableEdgeToEdge()
         LegacyAuthenticationCleanup.clear(applicationContext)
 
@@ -138,6 +349,7 @@ class MainActivity : FragmentActivity() {
         }
         WaterReminderScheduler.enable(applicationContext)
         DailyHealthTipScheduler.enable(applicationContext)
+        MobileAds.initialize(this) {}
         isAppAuthenticated = !appLockEnabled
         phoneSecurityAvailable = isDeviceSecure()
         credentialResultLauncher = registerForActivityResult(
@@ -159,6 +371,7 @@ class MainActivity : FragmentActivity() {
         val initialAppLanguage = AppLanguagePreferences.load(applicationContext)
         val initialHasStarted = AppLanguagePreferences.hasCompletedWelcome(applicationContext)
         setContent {
+            var hasCompletedIntro by rememberSaveable { mutableStateOf(false) }
             var selectedThemeModeName by rememberSaveable {
                 mutableStateOf(AppThemePreferences.load(applicationContext).name)
             }
@@ -171,8 +384,8 @@ class MainActivity : FragmentActivity() {
             }
             SideEffect {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !useDarkTheme
-                    isAppearanceLightNavigationBars = !useDarkTheme
+                    isAppearanceLightStatusBars = hasCompletedIntro && !useDarkTheme
+                    isAppearanceLightNavigationBars = hasCompletedIntro && !useDarkTheme
                 }
             }
 
@@ -183,7 +396,9 @@ class MainActivity : FragmentActivity() {
                 val selectedWelcomeLanguage = runCatching { AppLanguage.valueOf(selectedLanguageName) }
                     .getOrDefault(AppLanguage.ENGLISH)
 
-                if (!hasCompletedWelcome) {
+                if (!hasCompletedIntro) {
+                    CinematicIntroScreen(onFinished = { hasCompletedIntro = true })
+                } else if (!hasCompletedWelcome) {
                     CompositionLocalProvider(LocalAppLanguage provides selectedWelcomeLanguage) {
                         WelcomeScreen(
                             onGetStarted = {
@@ -372,6 +587,26 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        ActivityStepSensorMonitor.start(applicationContext)
+        lifecycleScope.launch {
+            val now = System.currentTimeMillis()
+            val plans = database.medicationPlanDao().observeAll().first()
+            doseRepository.autoMarkOverdueDoses(
+                plans = plans,
+                nowMillis = now,
+                trackingStartedAtMillis = DemoReminderScheduler.missedDoseTrackingStartedAt(applicationContext),
+                reminderLeadMinutes = DemoReminderScheduler.advanceMinutes(applicationContext)
+            )
+        }
+    }
+
+    override fun onPause() {
+        ActivityStepSensorMonitor.stop()
+        super.onPause()
+    }
+
     override fun onStart() {
         super.onStart()
         phoneSecurityAvailable = isDeviceSecure()
@@ -541,6 +776,7 @@ internal fun AbbyMedicsApp(
     onDeleteMenstrualLog: (MenstrualLogEntity) -> Unit
 ) {
     var selectedSectionName by rememberSaveable { mutableStateOf(AppSection.HOME.name) }
+    var pendingStgPageNumber by rememberSaveable { mutableStateOf<Int?>(null) }
     var showReviewDemo by rememberSaveable { mutableStateOf(false) }
     var appLanguageName by rememberSaveable { mutableStateOf(initialAppLanguage.name) }
     val appLanguage = runCatching { AppLanguage.valueOf(appLanguageName) }
@@ -558,6 +794,7 @@ internal fun AbbyMedicsApp(
     } else {
         AppSection.valueOf(selectedSectionName)
     }
+    val isKeyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     var viewingDrugName by rememberSaveable { mutableStateOf<String?>(null) }
     var showReminderCenter by rememberSaveable { mutableStateOf(false) }
@@ -593,12 +830,13 @@ internal fun AbbyMedicsApp(
     }
 
     val bottomNavSections = if (isFemale) {
-        listOf(AppSection.HOME, AppSection.MEDICINES, AppSection.HISTORY, AppSection.CYCLE, AppSection.STG)
+        listOf(AppSection.HOME, AppSection.ACTIVITY, AppSection.MEDICINES, AppSection.HISTORY, AppSection.CYCLE, AppSection.STG)
     } else {
-        listOf(AppSection.HOME, AppSection.MEDICINES, AppSection.HISTORY, AppSection.STG)
+        listOf(AppSection.HOME, AppSection.ACTIVITY, AppSection.MEDICINES, AppSection.HISTORY, AppSection.STG)
     }
     val useBrandedTopBar = selectedSection in setOf(
         AppSection.HOME,
+        AppSection.ACTIVITY,
         AppSection.MEDICINES,
         AppSection.HISTORY,
         AppSection.STG
@@ -607,47 +845,60 @@ internal fun AbbyMedicsApp(
     CompositionLocalProvider(LocalAppLanguage provides appLanguage) {
     @OptIn(ExperimentalMaterial3Api::class)
     Scaffold(
+        modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
-            if (useBrandedTopBar) {
-                AbbyHomeTopBar(
-                    pendingCount = homeReminderCount,
-                    onOpenNotifications = { showReminderCenter = true },
-                    onOpenProfile = { selectedSectionName = AppSection.PROFILE.name }
-                )
-            } else {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = "Abby Medics",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    },
-                    actions = {
-                        IconButton(onClick = { selectedSectionName = AppSection.PROFILE.name }) {
-                            Icon(
-                                imageVector = Icons.Default.AccountCircle,
-                                contentDescription = "Profile",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface
+            if (!isKeyboardVisible) {
+                if (useBrandedTopBar) {
+                    AbbyHomeTopBar(
+                        pendingCount = homeReminderCount,
+                        profilePhotoUri = userProfile.profilePhotoUri,
+                        userEmail = userProfile.email.ifBlank { userProfile.phoneNumber },
+                        onOpenNotifications = { showReminderCenter = true },
+                        onOpenProfile = { selectedSectionName = AppSection.PROFILE.name }
                     )
-                )
+                } else {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = "Abby Medics",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        actions = {
+                            IconButton(onClick = { selectedSectionName = AppSection.PROFILE.name }) {
+                                Icon(
+                                    imageVector = Icons.Default.AccountCircle,
+                                    contentDescription = "Profile",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        )
+                    )
+                }
             }
         },
         bottomBar = {
-            NavigationBar {
-                bottomNavSections.forEach { section ->
-                    NavigationBarItem(
-                        selected = selectedSection == section,
-                        onClick = { selectedSectionName = section.name },
-                        icon = { Icon(imageVector = section.icon, contentDescription = section.label) },
-                        label = { Text(section.label, style = MaterialTheme.typography.labelSmall) }
-                    )
+            if (!isKeyboardVisible) {
+                NavigationBar {
+                    bottomNavSections.forEach { section ->
+                        NavigationBarItem(
+                            selected = selectedSection == section,
+                            onClick = { selectedSectionName = section.name },
+                            icon = {
+                                when (section) {
+                                    AppSection.ACTIVITY -> ActivityStepIcon()
+                                    AppSection.CYCLE -> CycleCalendarIcon()
+                                    else -> Icon(imageVector = section.icon, contentDescription = section.label)
+                                }
+                            },
+                            label = { Text(section.label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
                 }
             }
         }
@@ -665,13 +916,26 @@ internal fun AbbyMedicsApp(
                 onOpenHistory = { selectedSectionName = AppSection.HISTORY.name }
             )
 
+            AppSection.ACTIVITY -> ActivityWellnessScreen(
+                contentPadding = contentPadding,
+                profile = userProfile,
+                onUpdateProfile = { updatedProfile ->
+                    onUpdateProfile(updatedProfile)
+                }
+            )
+
             AppSection.MEDICINES -> MedicationPlanManagerScreen(
                 contentPadding = contentPadding,
                 plans = medicationPlans,
                 doseRecords = doseRecords,
+                profile = userProfile,
                 onSave = onSaveMedication,
                 onArchive = onArchiveMedication,
-                onDelete = onDeleteArchivedPlan
+                onDelete = onDeleteArchivedPlan,
+                onOpenStgPage = { pageNumber ->
+                    pendingStgPageNumber = pageNumber
+                    selectedSectionName = AppSection.STG.name
+                }
             )
 
             AppSection.HISTORY -> WeeklyHistoryScreen(
@@ -703,7 +967,11 @@ internal fun AbbyMedicsApp(
                 )
             }
 
-            AppSection.STG -> StgLookupScreen(contentPadding = contentPadding)
+            AppSection.STG -> StgLookupScreen(
+                contentPadding = contentPadding,
+                initialPageNumber = pendingStgPageNumber,
+                onInitialPageHandled = { pendingStgPageNumber = null }
+            )
 
             AppSection.PROFILE -> UserProfileScreen(
                 contentPadding = contentPadding,
@@ -732,42 +1000,70 @@ internal fun AbbyMedicsApp(
 @Composable
 private fun AbbyHomeTopBar(
     pendingCount: Int,
+    profilePhotoUri: String = "",
+    userEmail: String = "",
     onOpenNotifications: () -> Unit,
     onOpenProfile: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 5.dp)
-            .height(52.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        AppPngAsset("logo.png", "Abby Medics logo", Modifier.size(44.dp))
-        Column(
-            modifier = Modifier.weight(1f).padding(start = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
+    val isChristmas = remember { isChristmasSeason() }
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 5.dp)
+                .height(52.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Abby Medics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-            Text("Better Health. Brighter Tomorrow.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Box(contentAlignment = Alignment.TopEnd) {
-            IconButton(onClick = onOpenNotifications) {
-                Icon(Icons.Default.Notifications, contentDescription = "Today's reminders", tint = MaterialTheme.colorScheme.primary)
+            AbbyAppIcon(modifier = Modifier.size(42.dp))
+            Column(
+                modifier = Modifier.weight(1f).padding(start = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Abby Medics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    if (isChristmas) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("🎄", style = MaterialTheme.typography.titleSmall)
+                    }
+                }
+                Text("Better Health. Brighter Tomorrow.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (pendingCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 8.dp, end = 7.dp)
-                        .size(9.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.error)
-                )
+            Box(contentAlignment = Alignment.TopEnd) {
+                IconButton(onClick = onOpenNotifications) {
+                    Icon(Icons.Default.Notifications, contentDescription = "Today's reminders", tint = MaterialTheme.colorScheme.primary)
+                }
+                if (pendingCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 8.dp, end = 7.dp)
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.error)
+                    )
+                }
+            }
+            IconButton(onClick = onOpenProfile) {
+                if (profilePhotoUri.isNotBlank()) {
+                    PatientInitialAvatarView(
+                        email = userEmail,
+                        profilePhotoUri = profilePhotoUri,
+                        size = 32.dp,
+                        showDefaultPersonIcon = true
+                    )
+                } else {
+                    Icon(Icons.Default.AccountCircle, contentDescription = "Profile", tint = MaterialTheme.colorScheme.primary)
+                }
             }
         }
-        IconButton(onClick = onOpenProfile) {
-            Icon(Icons.Default.AccountCircle, contentDescription = "Profile", tint = MaterialTheme.colorScheme.primary)
+        if (isChristmas) {
+            ChristmasGarlandHeader(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .align(Alignment.BottomCenter)
+            )
         }
     }
 }
@@ -783,7 +1079,8 @@ internal fun WelcomeScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {

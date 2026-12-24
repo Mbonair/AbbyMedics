@@ -14,6 +14,7 @@ import com.abbymedics.app.data.DemoMedication
 import com.abbymedics.app.data.DOSE_OUTCOME_NOT_TAKEN
 import com.abbymedics.app.data.DOSE_OUTCOME_SKIPPED
 import com.abbymedics.app.data.DOSE_OUTCOME_TAKEN
+import com.abbymedics.app.data.DoseRecordRepository
 import com.abbymedics.app.data.MedicationPlanEntity
 import com.abbymedics.app.data.courseEndDateKey
 import com.abbymedics.app.data.dateKeyFromMillis
@@ -39,6 +40,7 @@ private const val COUNTDOWN_WORK_PREFIX = "abby_demo_medication_countdown"
 private const val REMINDER_WORK_TAG = "abby_demo_medication_reminders"
 private const val SNOOZE_WORK_PREFIX = "abby_demo_snoozed_reminder"
 private const val ADVANCE_MINUTES_KEY = "reminder_advance_minutes"
+private const val MISSED_DOSE_TRACKING_STARTED_AT_KEY = "missed_dose_tracking_started_at"
 private const val LEGACY_WORK_PREFIX = "abby_demo_reminder"
 private const val DEFAULT_ADVANCE_MINUTES = 15
 private const val REMINDER_REPEAT_MINUTES = 5
@@ -51,6 +53,17 @@ object DemoReminderScheduler {
 
     fun advanceMinutes(context: Context): Int = preferences(context)
         .getInt(ADVANCE_MINUTES_KEY, DEFAULT_ADVANCE_MINUTES)
+
+    fun missedDoseTrackingStartedAt(context: Context): Long {
+        val prefs = preferences(context)
+        synchronized(prefs) {
+            val saved = prefs.getLong(MISSED_DOSE_TRACKING_STARTED_AT_KEY, 0L)
+            if (saved > 0L) return saved
+            val startedAt = System.currentTimeMillis()
+            prefs.edit().putLong(MISSED_DOSE_TRACKING_STARTED_AT_KEY, startedAt).commit()
+            return startedAt
+        }
+    }
 
     fun updateAdvanceMinutes(
         context: Context,
@@ -79,7 +92,7 @@ object DemoReminderScheduler {
 
         activePlans.forEach { plan ->
             plan.sampleTimes().forEach { scheduledTime ->
-                enqueueNextScheduledOccurrence(appContext, plan, scheduledTime, System.currentTimeMillis())
+                scheduleAlarmsForOccurrence(appContext, plan, scheduledTime, System.currentTimeMillis())
             }
         }
     }
@@ -243,6 +256,89 @@ private fun enqueueReminderStage(
     )
 }
 
+internal fun scheduleAlarmsForOccurrence(
+    context: Context,
+    plan: MedicationPlanEntity,
+    scheduledTime: String,
+    afterMillis: Long
+) {
+    if (!DemoReminderScheduler.areEnabled(context) || plan.isArchived) return
+    val occurrence = findNextScheduledOccurrence(plan, scheduledTime, afterMillis) ?: return
+    val dueAtMillis = occurrence.dueAtMillis
+    val now = System.currentTimeMillis()
+
+    val strength = plan.strength
+    val dosageInstructions = plan.exampleDoseText.ifBlank { "Take as prescribed" }
+    val route = plan.exampleRoute.ifBlank { "Oral" }
+
+    // 15 minutes before
+    val t15 = dueAtMillis - 15 * 60 * 1000L
+    if (t15 > now) {
+        AlarmReceiver.scheduleExactAlarm(
+            context = context,
+            triggerAtMillis = t15,
+            medicationId = plan.id,
+            medicationName = plan.name,
+            strength = strength,
+            dosageInstructions = dosageInstructions,
+            scheduledTime = scheduledTime,
+            route = route,
+            isPreReminder = true,
+            minutesBefore = 15
+        )
+    }
+
+    // 10 minutes before
+    val t10 = dueAtMillis - 10 * 60 * 1000L
+    if (t10 > now) {
+        AlarmReceiver.scheduleExactAlarm(
+            context = context,
+            triggerAtMillis = t10,
+            medicationId = plan.id,
+            medicationName = plan.name,
+            strength = strength,
+            dosageInstructions = dosageInstructions,
+            scheduledTime = scheduledTime,
+            route = route,
+            isPreReminder = true,
+            minutesBefore = 10
+        )
+    }
+
+    // 5 minutes before
+    val t5 = dueAtMillis - 5 * 60 * 1000L
+    if (t5 > now) {
+        AlarmReceiver.scheduleExactAlarm(
+            context = context,
+            triggerAtMillis = t5,
+            medicationId = plan.id,
+            medicationName = plan.name,
+            strength = strength,
+            dosageInstructions = dosageInstructions,
+            scheduledTime = scheduledTime,
+            route = route,
+            isPreReminder = true,
+            minutesBefore = 5
+        )
+    }
+
+    // Exact time
+    if (dueAtMillis > now) {
+        AlarmReceiver.scheduleExactAlarm(
+            context = context,
+            triggerAtMillis = dueAtMillis,
+            medicationId = plan.id,
+            medicationName = plan.name,
+            strength = strength,
+            dosageInstructions = dosageInstructions,
+            scheduledTime = scheduledTime,
+            route = route,
+            isPreReminder = false,
+            minutesBefore = 0
+        )
+    }
+}
+
 private fun findNextScheduledOccurrence(
     plan: MedicationPlanEntity,
     scheduledTime: String,
@@ -269,7 +365,7 @@ private fun findNextScheduledOccurrence(
     return null
 }
 
-private fun scheduledAtMillis(dateKey: String, scheduledTime: String): Long? {
+internal fun scheduledAtMillis(dateKey: String, scheduledTime: String): Long? {
     val dateParts = dateKey.split("-").mapNotNull(String::toIntOrNull)
     val timeParts = scheduledTime.split(":").mapNotNull(String::toIntOrNull)
     if (dateParts.size != 3 || timeParts.size != 2) return null
@@ -349,6 +445,9 @@ class DemoDoseReminderWorker(
             INPUT_ADVANCE_MINUTES,
             DEFAULT_ADVANCE_MINUTES
         ).coerceIn(REMINDER_REPEAT_MINUTES, 60)
+        if (stageIndex == 0) {
+            markOverdueDoseSlots(applicationContext)
+        }
         val dueAtMillis = scheduledAtMillis(dateKey, scheduledTime) ?: return Result.success()
         val plan = findPlan(applicationContext, medicationId) ?: return Result.success()
         val now = System.currentTimeMillis()
@@ -395,6 +494,17 @@ class DemoDoseReminderWorker(
         }
         return Result.success()
     }
+}
+
+private fun markOverdueDoseSlots(context: Context) = runBlocking {
+    val database = AbbyMedicsDatabase.getInstance(context.applicationContext)
+    val plans = database.medicationPlanDao().observeAll().first()
+    DoseRecordRepository(database.doseRecordDao()).autoMarkOverdueDoses(
+        plans = plans,
+        nowMillis = System.currentTimeMillis(),
+        trackingStartedAtMillis = DemoReminderScheduler.missedDoseTrackingStartedAt(context),
+        reminderLeadMinutes = DemoReminderScheduler.advanceMinutes(context)
+    )
 }
 
 class DemoSnoozedDoseReminderWorker(

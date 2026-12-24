@@ -48,7 +48,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -68,6 +67,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.abbymedics.app.data.DemoDoseRecord
+import com.abbymedics.app.data.DOSE_OUTCOME_MISSED
 import com.abbymedics.app.data.DOSE_OUTCOME_NOT_TAKEN
 import com.abbymedics.app.data.DOSE_OUTCOME_SKIPPED
 import com.abbymedics.app.data.DOSE_OUTCOME_TAKEN
@@ -80,6 +80,7 @@ import java.util.Locale
 private const val ALL_PLANS_FILTER = "all"
 private const val OUTCOME_FILTER_ALL = "all"
 private const val OUTCOME_FILTER_TAKEN = "taken"
+private const val OUTCOME_FILTER_MISSED = "missed"
 private const val OUTCOME_FILTER_NOT_TAKEN = "not_taken"
 private const val OUTCOME_FILTER_SKIPPED = "skipped"
 
@@ -91,6 +92,18 @@ internal fun WeeklyHistoryScreen(
     onChangeDemoDoseOutcome: (DemoDoseRecord, String) -> Unit,
     onDeleteDemoDose: (DemoDoseRecord) -> Unit
 ) {
+    var showCalendarView by rememberSaveable { mutableStateOf(false) }
+    if (!showCalendarView) {
+        MedicationHistoryOverviewScreen(
+            contentPadding = contentPadding,
+            doseRecords = doseRecords,
+            medicationPlans = medicationPlans,
+            onChangeDemoDoseOutcome = onChangeDemoDoseOutcome,
+            onOpenCalendar = { showCalendarView = true }
+        )
+        return
+    }
+
     val appLanguage = LocalAppLanguage.current
     var windowOffset by rememberSaveable { mutableStateOf(0) }
     var selectedDateKey by rememberSaveable { mutableStateOf(historyDateKey(Date())) }
@@ -111,6 +124,7 @@ internal fun WeeklyHistoryScreen(
             val planMatches = filterAllPlans || record.medicationId.toString() == selectedPlanId
             val outcomeMatches = when (selectedOutcomeFilter) {
                 OUTCOME_FILTER_TAKEN -> record.outcome == DOSE_OUTCOME_TAKEN
+                OUTCOME_FILTER_MISSED -> record.outcome == DOSE_OUTCOME_MISSED
                 OUTCOME_FILTER_NOT_TAKEN -> record.outcome == DOSE_OUTCOME_NOT_TAKEN
                 OUTCOME_FILTER_SKIPPED -> record.outcome == DOSE_OUTCOME_SKIPPED
                 else -> true
@@ -128,6 +142,7 @@ internal fun WeeklyHistoryScreen(
     }
     val selectedDay = days.firstOrNull { it.dateKey == selectedDateKey } ?: days.last()
     val takenEntries = days.sumOf { day -> day.records.count { it.outcome == DOSE_OUTCOME_TAKEN } }
+    val missedEntries = days.sumOf { day -> day.records.count { it.outcome == DOSE_OUTCOME_MISSED } }
     val notTakenEntries = days.sumOf { day -> day.records.count { it.outcome == DOSE_OUTCOME_NOT_TAKEN } }
     val skippedEntries = days.sumOf { day -> day.records.count { it.outcome == DOSE_OUTCOME_SKIPPED } }
     val daysWithEntries = days.count { it.records.isNotEmpty() }
@@ -164,6 +179,16 @@ internal fun WeeklyHistoryScreen(
                 }
 
                 HistoryCalendarHeroIllustration(modifier = Modifier.padding(start = 8.dp))
+            }
+        }
+
+        item {
+            OutlinedButton(
+                onClick = { showCalendarView = false },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("Back to all medication history")
             }
         }
 
@@ -288,6 +313,7 @@ internal fun WeeklyHistoryScreen(
         item {
             AdherenceDegreeTimelineCard(
                 taken = takenEntries,
+                missed = missedEntries,
                 notTaken = notTakenEntries,
                 skipped = skippedEntries
             )
@@ -297,6 +323,7 @@ internal fun WeeklyHistoryScreen(
         item {
             HistorySummaryCard(
                 takenEntries = takenEntries,
+                missedEntries = missedEntries,
                 notTakenEntries = notTakenEntries,
                 skippedEntries = skippedEntries,
                 daysWithEntries = daysWithEntries
@@ -492,6 +519,7 @@ private fun HistoryOutcomeFilterCard(
     var expanded by remember { mutableStateOf(false) }
     val label = when (selectedOutcome) {
         OUTCOME_FILTER_TAKEN -> "Taken only"
+        OUTCOME_FILTER_MISSED -> "Missed automatically only"
         OUTCOME_FILTER_NOT_TAKEN -> "Not taken only"
         OUTCOME_FILTER_SKIPPED -> "Skipped only"
         else -> "All outcomes"
@@ -569,6 +597,13 @@ private fun HistoryOutcomeFilterCard(
                         }
                     )
                     DropdownMenuItem(
+                        text = { Text("Missed automatically only", fontWeight = FontWeight.Bold) },
+                        onClick = {
+                            onSelectOutcome(OUTCOME_FILTER_MISSED)
+                            expanded = false
+                        }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Not taken only", fontWeight = FontWeight.Bold) },
                         onClick = {
                             onSelectOutcome(OUTCOME_FILTER_NOT_TAKEN)
@@ -633,7 +668,7 @@ private fun HistorySearchCard(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
                 shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -719,10 +754,11 @@ private fun HistoryWindowNavigationCard(
 @Composable
 private fun AdherenceDegreeTimelineCard(
     taken: Int,
+    missed: Int,
     notTaken: Int,
     skipped: Int
 ) {
-    val total = taken + notTaken + skipped
+    val total = taken + missed + notTaken + skipped
     val adherenceRate = if (total > 0) (taken.toFloat() / total * 100f) else 0f
 
     Card(
@@ -824,7 +860,7 @@ private fun AdherenceDegreeTimelineCard(
             }
 
             Text(
-                text = "Timeline summary for patient or pharmacist review.",
+                        text = "Recorded outcomes only. A missed label means no response was saved before the next scheduled dose.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -835,6 +871,7 @@ private fun AdherenceDegreeTimelineCard(
 @Composable
 private fun HistorySummaryCard(
     takenEntries: Int,
+    missedEntries: Int,
     notTakenEntries: Int,
     skippedEntries: Int,
     daysWithEntries: Int
@@ -863,7 +900,7 @@ private fun HistorySummaryCard(
                     }
                 }
                 Text(
-                    text = "Sample activity",
+                    text = "Dose outcome summary",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -872,13 +909,14 @@ private fun HistorySummaryCard(
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 ActivityLegendRow(color = MaterialTheme.colorScheme.secondary, label = "$takenEntries marked taken")
-                ActivityLegendRow(color = MaterialTheme.colorScheme.error, label = "$notTakenEntries marked not taken")
+                ActivityLegendRow(color = Color(0xFFC74440), label = "$missedEntries automatically marked missed (no response)")
+                ActivityLegendRow(color = Color(0xFFE08A18), label = "$notTakenEntries marked not taken")
                 ActivityLegendRow(color = MaterialTheme.colorScheme.onSurfaceVariant, label = "$skippedEntries marked skipped")
                 ActivityLegendRow(color = MaterialTheme.colorScheme.primary, label = "$daysWithEntries of 30 days had saved entries")
             }
 
             Text(
-                text = "This counts saved sample activity, not treatment success.",
+                text = "This summarizes saved dose outcomes and does not confirm ingestion or treatment success.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1020,16 +1058,18 @@ private fun HistoryCalendarDay(
                 )
 
                 val hasTaken = day.records.any { it.outcome == DOSE_OUTCOME_TAKEN }
+                val hasMissed = day.records.any { it.outcome == DOSE_OUTCOME_MISSED }
                 val hasNotTaken = day.records.any { it.outcome == DOSE_OUTCOME_NOT_TAKEN }
                 val hasSkipped = day.records.any { it.outcome == DOSE_OUTCOME_SKIPPED }
 
-                if (hasTaken || hasNotTaken || hasSkipped) {
+                if (hasTaken || hasMissed || hasNotTaken || hasSkipped) {
                     Row(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (hasTaken) Text("•", color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
-                        if (hasNotTaken) Text("•", color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                        if (hasMissed) Text("•", color = if (selected) MaterialTheme.colorScheme.onPrimary else Color(0xFFC74440), style = MaterialTheme.typography.labelSmall)
+                        if (hasNotTaken) Text("•", color = if (selected) MaterialTheme.colorScheme.onPrimary else Color(0xFFE08A18), style = MaterialTheme.typography.labelSmall)
                         if (hasSkipped) Text("•", color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                     }
                 }
@@ -1081,6 +1121,7 @@ private fun EmptyHistoryDayCard(filtersActive: Boolean) {
 @Composable
 private fun HistorySelectedDaySummaryCard(records: List<DemoDoseRecord>) {
     val takenCount = records.count { it.outcome == DOSE_OUTCOME_TAKEN }
+    val missedCount = records.count { it.outcome == DOSE_OUTCOME_MISSED }
     val notTakenCount = records.count { it.outcome == DOSE_OUTCOME_NOT_TAKEN }
     val skippedCount = records.count { it.outcome == DOSE_OUTCOME_SKIPPED }
 
@@ -1100,9 +1141,10 @@ private fun HistorySelectedDaySummaryCard(records: List<DemoDoseRecord>) {
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("🟢 $takenCount taken", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                Text("🔴 $notTakenCount missed", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                Text("🔴 $missedCount missed automatically (no response)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                Text("🟠 $notTakenCount marked not taken", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                 Text("🔘 $skippedCount skipped", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
             }
         }
@@ -1115,6 +1157,9 @@ private fun HistoryRecordCard(
     onChangeOutcome: (DemoDoseRecord, String) -> Unit,
     onDelete: (DemoDoseRecord) -> Unit
 ) {
+    var showCorrectionDialog by rememberSaveable(record.medicationId, record.localDateKey, record.scheduledTime) {
+        mutableStateOf(false)
+    }
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1146,7 +1191,8 @@ private fun HistoryRecordCard(
 
                 val (badgeBg, badgeTextColor, badgeText) = when (record.outcome) {
                     DOSE_OUTCOME_TAKEN -> Triple(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.secondary, "🟢 Taken")
-                    DOSE_OUTCOME_NOT_TAKEN -> Triple(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.error, "🔴 Not taken")
+                    DOSE_OUTCOME_MISSED -> Triple(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.error, "🔴 Missed · no response")
+                    DOSE_OUTCOME_NOT_TAKEN -> Triple(MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.tertiary, "🟠 Not taken")
                     else -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, "🔘 Skipped")
                 }
 
@@ -1165,7 +1211,7 @@ private fun HistoryRecordCard(
             }
 
             Text(
-                text = "Scheduled time: " + record.scheduledTime,
+                text = "Scheduled: ${record.localDateKey} at ${record.scheduledTime}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1175,14 +1221,7 @@ private fun HistoryRecordCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
-                    onClick = {
-                        val next = when (record.outcome) {
-                            DOSE_OUTCOME_TAKEN -> DOSE_OUTCOME_NOT_TAKEN
-                            DOSE_OUTCOME_NOT_TAKEN -> DOSE_OUTCOME_SKIPPED
-                            else -> DOSE_OUTCOME_TAKEN
-                        }
-                        onChangeOutcome(record, next)
-                    },
+                    onClick = { showCorrectionDialog = true },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp)
                 ) {
@@ -1199,6 +1238,30 @@ private fun HistoryRecordCard(
                 }
             }
         }
+    }
+
+    if (showCorrectionDialog) {
+        AlertDialog(
+            onDismissRequest = { showCorrectionDialog = false },
+            title = { Text("Correct dose record") },
+            text = { Text("Choose the status that best matches what you remember. The app saves when the correction is made.") },
+            confirmButton = {},
+            dismissButton = {
+                Column {
+                    listOf(
+                        DOSE_OUTCOME_TAKEN to "Taken",
+                        DOSE_OUTCOME_NOT_TAKEN to "Not taken",
+                        DOSE_OUTCOME_SKIPPED to "Skipped intentionally"
+                    ).forEach { (outcome, label) ->
+                        TextButton(onClick = {
+                            onChangeOutcome(record, outcome)
+                            showCorrectionDialog = false
+                        }) { Text(label) }
+                    }
+                    TextButton(onClick = { showCorrectionDialog = false }) { Text("Cancel") }
+                }
+            }
+        )
     }
 }
 

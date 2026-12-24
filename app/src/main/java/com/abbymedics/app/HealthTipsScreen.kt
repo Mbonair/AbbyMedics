@@ -1,5 +1,6 @@
 package com.abbymedics.app
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,42 +10,51 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.abbymedics.app.data.HealthTip
 import com.abbymedics.app.data.HealthTipsRepository
 
 @Composable
 internal fun HealthTipsScreen(
     contentPadding: PaddingValues
 ) {
-    var todayTip by rememberSaveable { mutableStateOf(HealthTipsRepository.getTodayTip()) }
-    var selectedTipForReading by rememberSaveable { mutableStateOf<HealthTip?>(null) }
+    val allTips = remember { HealthTipsRepository.getAllTips() }
+    var todayTipId by rememberSaveable { mutableStateOf(HealthTipsRepository.getTodayTip().id) }
+    var selectedTipId by rememberSaveable { mutableStateOf<String?>(null) }
     var refreshStatus by rememberSaveable { mutableStateOf<String?>(null) }
+    val (isSharingTip, shareHealthTip) = rememberHealthTipShareAction()
 
-    val allTips = HealthTipsRepository.getAllTips()
+    val todayTip = allTips.firstOrNull { it.id == todayTipId } ?: HealthTipsRepository.getTodayTip()
+    val selectedTipForReading = selectedTipId?.let { id -> allTips.firstOrNull { it.id == id } }
 
     if (selectedTipForReading != null) {
-        val tip = selectedTipForReading!!
+        val tip = selectedTipForReading
         AlertDialog(
-            onDismissRequest = { selectedTipForReading = null },
+            onDismissRequest = { selectedTipId = null },
             title = {
                 Text(
                     text = tip.title,
@@ -83,7 +93,7 @@ internal fun HealthTipsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { selectedTipForReading = null }) {
+                TextButton(onClick = { selectedTipId = null }) {
                     Text("Done reading")
                 }
             }
@@ -160,11 +170,44 @@ internal fun HealthTipsScreen(
                     )
 
                     Spacer(modifier = Modifier.height(4.dp))
-                    Button(
-                        onClick = { selectedTipForReading = todayTip },
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Read tip and source")
+                        Button(
+                            onClick = { selectedTipId = todayTip.id },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Read tip and source")
+                        }
+                        OutlinedButton(
+                            onClick = { shareHealthTip(todayTip) },
+                            enabled = !isSharingTip,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.45f)
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        ) {
+                            if (isSharingTip) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isSharingTip) "Preparing..." else "Share")
+                        }
                     }
                 }
             }
@@ -188,9 +231,9 @@ internal fun HealthTipsScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(
                             onClick = {
-                                val otherTips = HealthTipsRepository.getAllTips().filter { it.id != todayTip.id }
+                                val otherTips = allTips.filter { it.id != todayTip.id }
                                 if (otherTips.isNotEmpty()) {
-                                    todayTip = otherTips.random()
+                                    todayTipId = otherTips.random().id
                                     refreshStatus = "Showing another tip from the local library."
                                 }
                             }
@@ -220,7 +263,7 @@ internal fun HealthTipsScreen(
         items(allTips) { tip ->
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                onClick = { selectedTipForReading = tip }
+                onClick = { selectedTipId = tip.id }
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),

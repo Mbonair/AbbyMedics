@@ -46,9 +46,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,7 +63,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.abbymedics.app.data.MedicationPlanEntity
+import com.abbymedics.app.data.StgConditionCatalog
+import com.abbymedics.app.data.StgConditionTopic
 import com.abbymedics.app.data.DemoDoseRecord
+import com.abbymedics.app.data.DOSE_OUTCOME_MISSED
 import com.abbymedics.app.data.DOSE_OUTCOME_NOT_TAKEN
 import com.abbymedics.app.data.DOSE_OUTCOME_SKIPPED
 import com.abbymedics.app.data.DOSE_OUTCOME_TAKEN
@@ -77,6 +80,8 @@ import com.abbymedics.app.data.isOnCourse
 import com.abbymedics.app.data.isScheduledOn
 import com.abbymedics.app.data.sampleTimes
 import com.abbymedics.app.data.todayDateKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -103,15 +108,25 @@ internal fun MedicationPlanManagerScreen(
     contentPadding: PaddingValues,
     plans: List<MedicationPlanEntity>,
     doseRecords: List<DemoDoseRecord>,
+    profile: UserProfile = UserProfile(),
     onSave: (MedicationPlanEntity) -> Unit,
     onArchive: (MedicationPlanEntity, Boolean) -> Unit,
-    onDelete: (MedicationPlanEntity) -> Unit
+    onDelete: (MedicationPlanEntity) -> Unit,
+    onOpenStgPage: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val appLanguage = LocalAppLanguage.current
     var editingId by rememberSaveable { mutableStateOf(0L) }
     var selectedCoursePlanId by rememberSaveable { mutableStateOf(0L) }
     var name by rememberSaveable { mutableStateOf("") }
+    var diagnosedCondition by rememberSaveable { mutableStateOf("") }
+    var conditionStgCode by rememberSaveable { mutableStateOf("") }
+    var conditionStgPrintedPage by rememberSaveable { mutableStateOf<Int?>(null) }
+    var conditionStgPdfPage by rememberSaveable { mutableStateOf<Int?>(null) }
+    var showConditionPicker by rememberSaveable { mutableStateOf(false) }
+    var conditionTopics by remember { mutableStateOf<List<StgConditionTopic>>(emptyList()) }
+    var conditionIndexFailed by remember { mutableStateOf(false) }
+    var allergyBlockMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var strength by rememberSaveable { mutableStateOf("") }
     var exampleDoseText by rememberSaveable { mutableStateOf("") }
     var exampleForm by rememberSaveable { mutableStateOf("") }
@@ -128,10 +143,25 @@ internal fun MedicationPlanManagerScreen(
     var deletingPlanId by rememberSaveable { mutableStateOf(0L) }
     var deletionStatus by rememberSaveable { mutableStateOf<String?>(null) }
     var showStayOnTrackBanner by rememberSaveable { mutableStateOf(true) }
+    var savedPlanSuccessName by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        runCatching {
+            withContext(Dispatchers.IO) { StgConditionCatalog.load(context) }
+        }.onSuccess {
+            conditionTopics = it
+        }.onFailure {
+            conditionIndexFailed = true
+        }
+    }
 
     fun resetForm() {
         editingId = 0L
         name = ""
+        diagnosedCondition = ""
+        conditionStgCode = ""
+        conditionStgPrintedPage = null
+        conditionStgPdfPage = null
         strength = ""
         exampleDoseText = ""
         exampleForm = ""
@@ -141,6 +171,57 @@ internal fun MedicationPlanManagerScreen(
         startDateKey = todayDateKey()
         courseLengthDaysText = ""
         status = null
+        allergyBlockMessage = null
+    }
+
+    if (showConditionPicker) {
+        StgConditionPickerDialog(
+            topics = conditionTopics,
+            initialQuery = diagnosedCondition,
+            onDismiss = { showConditionPicker = false },
+            onSelect = { topic ->
+                diagnosedCondition = topic.title
+                conditionStgCode = topic.code
+                conditionStgPrintedPage = topic.printedPage
+                conditionStgPdfPage = topic.pdfPage
+                showConditionPicker = false
+            },
+            onUseCustom = { condition ->
+                diagnosedCondition = condition
+                conditionStgCode = ""
+                conditionStgPrintedPage = null
+                conditionStgPdfPage = null
+                showConditionPicker = false
+            }
+        )
+    }
+
+    allergyBlockMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { allergyBlockMessage = null },
+            title = { Text("Medication allergy safety stop") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { allergyBlockMessage = null }) { Text("I understand") }
+            }
+        )
+    }
+
+    savedPlanSuccessName?.let { planName ->
+        AlertDialog(
+            onDismissRequest = { savedPlanSuccessName = null },
+            title = { Text("Medication plan saved successfully") },
+            text = {
+                Text(
+                    "'$planName' has been successfully saved. Alarms are automatically set to remind you with 15, 10, and 5-minute countdowns before each scheduled dose. Please remember to follow your treatment plan on time to stay healthy and strong, warrior!"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { savedPlanSuccessName = null }) {
+                    Text("Got it, follow schedule")
+                }
+            }
+        )
     }
 
     fun showStartDatePicker() {
@@ -189,7 +270,8 @@ internal fun MedicationPlanManagerScreen(
             plan.strength.contains(query, ignoreCase = true) ||
             plan.exampleDoseText.contains(query, ignoreCase = true) ||
             plan.exampleForm.contains(query, ignoreCase = true) ||
-            plan.exampleRoute.contains(query, ignoreCase = true)
+            plan.exampleRoute.contains(query, ignoreCase = true) ||
+            plan.diagnosedCondition.contains(query, ignoreCase = true)
         matchesFilter && matchesQuery
     }
     val deletingPlan = plans.firstOrNull { it.id == deletingPlanId }
@@ -267,6 +349,14 @@ internal fun MedicationPlanManagerScreen(
             }
         }
 
+        item {
+            MedicationCombinationReviewCard(
+                plans = plans,
+                editingPlanId = editingId,
+                enteredMedicationName = name
+            )
+        }
+
         // Add / Edit Medication Plan Form Card
         item {
             Card(
@@ -307,14 +397,97 @@ internal fun MedicationPlanManagerScreen(
                         )
                     }
 
+                    MedicationAllergySafetyNotice(profile)
+
                     // Field 1: Medication Name
                     MedicineFormField(
                         value = name,
                         onValueChange = { name = it },
                         label = "Medication name",
                         placeholder = "e.g., Paracetamol",
-                        leadingIconText = "💊"
+                        leadingIconText = "💊",
+                        supportingText = "Enter one medicine per plan. Use the generic name where known; add other prescribed medicines as separate plans."
                     )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Condition diagnosed by a clinician (optional)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        OutlinedButton(
+                            onClick = { showConditionPicker = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = diagnosedCondition.ifBlank { "Search the STG condition list" },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (diagnosedCondition.isBlank()) "UTI, amoebiasis, typhoid, and 1,000+ other headings" else "Tap to change condition",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Record only a diagnosis already given by a qualified clinician. STG pages are references; Abby Medics does not choose a regimen or dose for the patient.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (conditionIndexFailed) {
+                            Text(
+                                text = "The offline condition list could not be loaded. You can still enter the clinician's wording manually.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        if (conditionStgPdfPage != null) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "STG ${conditionStgCode} • printed page ${conditionStgPrintedPage} • PDF page ${conditionStgPdfPage}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    OutlinedButton(
+                                        onClick = { onOpenStgPage(conditionStgPdfPage!!) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Review this STG page", color = MaterialTheme.colorScheme.onSurface)
+                                    }
+                                    Text(
+                                        text = "Read the source guideline and follow the patient's actual prescription; this is not a personalized recommendation.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else if (diagnosedCondition.isNotBlank()) {
+                            Text(
+                                text = "This custom condition is not linked to a heading in the supplied STG index.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
 
                     // Field 2: Strength (optional)
                     MedicineFormField(
@@ -475,24 +648,34 @@ internal fun MedicationPlanManagerScreen(
                             val parsedDuration = courseLengthDaysText
                                 .takeIf(String::isNotBlank)
                                 ?.toIntOrNull()
+                            val allergyBlock = if (name.isBlank()) null else medicationAllergySaveBlock(name, profile)
                             when {
                                 name.isBlank() -> status = "Enter a medication name."
+                                allergyBlock != null -> {
+                                    status = null
+                                    allergyBlockMessage = allergyBlock
+                                }
                                 parsedTimes == null -> status = "Enter unique times from 00:00 to 23:59, separated by commas."
                                 selectedWeekdaysCsv.isBlank() -> status = "Choose at least one scheduled day."
                                 courseLengthDaysText.isNotBlank() &&
                                     (parsedDuration == null || parsedDuration !in 1..3650) ->
                                     status = "Enter a course length from 1 to 3650 days, or leave it empty."
                                 else -> {
+                                    val planName = name.trim()
                                     val existing = plans.firstOrNull { it.id == editingId }
                                     onSave(
                                         MedicationPlanEntity(
                                             id = editingId,
-                                            name = name.trim(),
+                                            name = planName,
                                             strength = strength.trim(),
                                             sampleTimesCsv = parsedTimes.joinToString(","),
                                             exampleDoseText = exampleDoseText.trim(),
                                             exampleForm = exampleForm.trim(),
                                             exampleRoute = exampleRoute.trim(),
+                                            diagnosedCondition = diagnosedCondition.trim(),
+                                            conditionStgCode = conditionStgCode,
+                                            conditionStgPrintedPage = conditionStgPrintedPage,
+                                            conditionStgPdfPage = conditionStgPdfPage,
                                             planOrigin = existing?.planOrigin ?: PLAN_ORIGIN_PATIENT_ENTERED,
                                             reviewStatus = existing?.reviewStatus ?: PLAN_REVIEW_UNVERIFIED,
                                             isArchived = existing?.isArchived ?: false,
@@ -504,6 +687,7 @@ internal fun MedicationPlanManagerScreen(
                                                 .joinToString(",")
                                         )
                                     )
+                                    savedPlanSuccessName = planName
                                     resetForm()
                                 }
                             }
@@ -593,9 +777,14 @@ internal fun MedicationPlanManagerScreen(
             MedicationPlanManagementCard(
                 plan = plan,
                 doseRecords = doseRecords,
+                onOpenStgPage = onOpenStgPage,
                 onEdit = {
                     editingId = plan.id
                     name = plan.name
+                    diagnosedCondition = plan.diagnosedCondition
+                    conditionStgCode = plan.conditionStgCode
+                    conditionStgPrintedPage = plan.conditionStgPrintedPage
+                    conditionStgPdfPage = plan.conditionStgPdfPage
                     strength = plan.strength
                     exampleDoseText = plan.exampleDoseText
                     exampleForm = plan.exampleForm
@@ -710,6 +899,7 @@ private fun CourseHistoryScreen(
                         Text("Entries recorded: " + summary.recorded + " / " + summary.planned)
                         Text(
                             "Taken: " + summary.taken +
+                                " • Missed (no response): " + summary.missed +
                                 " • Not taken: " + summary.notTaken +
                                 " • Skipped: " + summary.skipped +
                                 " • No entry: " + summary.noEntry
@@ -766,6 +956,7 @@ private fun CourseHistoryScreen(
                     ) {
                         val outcomeLabel = when (row.record?.outcome) {
                             DOSE_OUTCOME_TAKEN -> "Taken"
+                            DOSE_OUTCOME_MISSED -> "Missed — no response before next scheduled dose"
                             DOSE_OUTCOME_NOT_TAKEN -> "Not taken"
                             DOSE_OUTCOME_SKIPPED -> "Skipped"
                             else -> "Not recorded yet"
@@ -787,7 +978,7 @@ private fun CourseHistoryScreen(
                         }
                         row.record?.let { record ->
                             Text(
-                                "Recorded at " +
+                                (if (record.outcome == DOSE_OUTCOME_MISSED) "Automatically marked at " else "Recorded at ") +
                                     SimpleDateFormat("d MMM yyyy, HH:mm", locale)
                                         .format(Date(record.recordedAtMillis)),
                                 style = MaterialTheme.typography.bodySmall
@@ -948,7 +1139,7 @@ private fun PlanListControlsCard(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
                 shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -966,6 +1157,7 @@ private fun PlanListControlsCard(
 private fun MedicationPlanManagementCard(
     plan: MedicationPlanEntity,
     doseRecords: List<DemoDoseRecord>,
+    onOpenStgPage: (Int) -> Unit,
     onEdit: () -> Unit,
     onArchive: () -> Unit,
     onDelete: () -> Unit,
@@ -1038,6 +1230,35 @@ private fun MedicationPlanManagementCard(
                         color = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
+                }
+            }
+
+            if (plan.diagnosedCondition.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Condition on prescription",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = plan.diagnosedCondition,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (plan.conditionStgPdfPage != null) {
+                            TextButton(onClick = { onOpenStgPage(plan.conditionStgPdfPage) }) {
+                                Text("Review STG p. ${plan.conditionStgPrintedPage} • PDF p. ${plan.conditionStgPdfPage}")
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1279,10 +1500,11 @@ private fun buildCourseHistoryRows(
 private data class CourseActivitySummary(
     val planned: Int,
     val taken: Int,
+    val missed: Int,
     val notTaken: Int,
     val skipped: Int
 ) {
-    val recorded: Int get() = taken + notTaken + skipped
+    val recorded: Int get() = taken + missed + notTaken + skipped
     val noEntry: Int get() = (planned - recorded).coerceAtLeast(0)
 }
 
@@ -1319,6 +1541,7 @@ private fun buildCourseActivitySummary(
     return CourseActivitySummary(
         planned = plannedSlots,
         taken = savedEntries.count { it.outcome == DOSE_OUTCOME_TAKEN },
+        missed = savedEntries.count { it.outcome == DOSE_OUTCOME_MISSED },
         notTaken = savedEntries.count { it.outcome == DOSE_OUTCOME_NOT_TAKEN },
         skipped = savedEntries.count { it.outcome == DOSE_OUTCOME_SKIPPED }
     )
@@ -1397,7 +1620,7 @@ private fun MedicineFormField(
                 }
             } else null,
             trailingIcon = trailingIcon,
-            modifier = modifier,
+            modifier = modifier.bringFocusedInputIntoView(),
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,

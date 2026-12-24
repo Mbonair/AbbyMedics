@@ -26,6 +26,7 @@ data class DemoDoseRecord(
 internal const val DOSE_OUTCOME_TAKEN = "TAKEN"
 internal const val DOSE_OUTCOME_NOT_TAKEN = "NOT_TAKEN"
 internal const val DOSE_OUTCOME_SKIPPED = "SKIPPED"
+internal const val DOSE_OUTCOME_MISSED = "MISSED"
 
 @Dao
 interface DemoDoseRecordDao {

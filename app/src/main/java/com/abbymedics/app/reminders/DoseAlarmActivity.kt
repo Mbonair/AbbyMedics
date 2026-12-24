@@ -22,8 +22,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +35,7 @@ import androidx.lifecycle.lifecycleScope
 import com.abbymedics.app.AppLanguagePreferences
 import com.abbymedics.app.LocalAppLanguage
 import com.abbymedics.app.R
+import com.abbymedics.app.Text
 import com.abbymedics.app.UserProfilePreferences
 import com.abbymedics.app.VideoPlayer3DView
 import com.abbymedics.app.data.AbbyMedicsDatabase
@@ -83,11 +84,12 @@ class DoseAlarmActivity : ComponentActivity() {
         val appLanguage = AppLanguagePreferences.load(applicationContext)
 
         setContent {
-            AbbyMedicsTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
+            CompositionLocalProvider(LocalAppLanguage provides appLanguage) {
+                AbbyMedicsTheme {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {
                     DoseAlarmContent(
                         medicationId = medicationId,
                         medicationName = medicationName,
@@ -109,6 +111,7 @@ class DoseAlarmActivity : ComponentActivity() {
                         }
                     )
                 }
+            }
             }
         }
     }

@@ -2,6 +2,7 @@ package com.abbymedics.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,22 +12,27 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,7 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abbymedics.app.data.MenstrualLogEntity
@@ -48,10 +56,9 @@ import java.util.Date
 import java.util.Locale
 
 // Calendar colors show entered dates and rough cycle estimates only.
-private val ColorPeriod = Color(0xFFE53935)
+private val ColorPeriod = Color(0xFFC62828)
 private val ColorMidCycleEstimate = Color(0xFFFFB300)
-private val ColorPredicted = Color(0xFFAB47BC)
-private val ColorOtherDate = Color(0xFFECEFF1)
+private val ColorPredicted = Color(0xFF7B1FA2)
 
 @Composable
 internal fun MenstrualTrackerScreen(
@@ -133,39 +140,81 @@ internal fun MenstrualTrackerScreen(
 
     if (showAddDialog) {
         AlertDialog(
+            modifier = Modifier.imePadding(),
             onDismissRequest = { showAddDialog = false },
             title = { Text(if (latestLog == null) "Log Period Start Date" else "Update Cycle Settings") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     OutlinedTextField(
                         value = startDateKey,
                         onValueChange = { startDateKey = it },
                         label = { Text("Period start date (YYYY-MM-DD)") },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
+                        textStyle = CycleEntryTextStyle(),
+                        colors = CycleEntryFieldColors()
                     )
                     OutlinedTextField(
                         value = cycleLengthText,
                         onValueChange = { cycleLengthText = it },
                         label = { Text("Cycle length to record (days)") },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
+                        textStyle = CycleEntryTextStyle(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = CycleEntryFieldColors()
                     )
                     OutlinedTextField(
                         value = periodLengthText,
                         onValueChange = { periodLengthText = it },
                         label = { Text("Period duration (days)") },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
+                        textStyle = CycleEntryTextStyle(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = CycleEntryFieldColors()
                     )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Flow intensity",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("Light", "Medium", "Heavy").forEach { level ->
+                                FilterChip(
+                                    selected = flowIntensity == level,
+                                    onClick = { flowIntensity = level },
+                                    label = {
+                                        Text(
+                                            if (level == "Light") "Light flow" else level,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = symptoms,
                         onValueChange = { symptoms = it },
                         label = { Text("Symptoms (e.g., cramps, bloating, mood)") },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
+                        textStyle = CycleEntryTextStyle(),
+                        minLines = 2,
+                        colors = CycleEntryFieldColors()
                     )
                     OutlinedTextField(
                         value = notes,
                         onValueChange = { notes = it },
                         label = { Text("Notes") },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
+                        textStyle = CycleEntryTextStyle(),
+                        minLines = 3,
+                        colors = CycleEntryFieldColors()
                     )
                     if (validationErrors.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -330,7 +379,7 @@ internal fun MenstrualTrackerScreen(
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             LegendBadge(color = ColorPredicted, label = "Expected period (estimate)", modifier = Modifier.weight(1f))
-                            LegendBadge(color = ColorOtherDate, label = "Other dates", modifier = Modifier.weight(1f))
+                            LegendBadge(color = MaterialTheme.colorScheme.surfaceVariant, label = "Other dates", modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -419,7 +468,7 @@ internal fun MenstrualTrackerScreen(
                                                 dayInCycle in 1..enteredPeriodDays ->
                                                     if (cycleIndex == 0) ColorPeriod else ColorPredicted
                                                 dayInCycle in windowStart..windowEnd -> ColorMidCycleEstimate
-                                                else -> ColorOtherDate
+                                                else -> MaterialTheme.colorScheme.surfaceVariant
                                             }
                                         } else {
                                             MaterialTheme.colorScheme.surfaceVariant
@@ -438,10 +487,11 @@ internal fun MenstrualTrackerScreen(
                                     ) {
                                         Text(
                                             text = "$dayNum",
-                                            color = if (cellColor == ColorMidCycleEstimate ||
-                                                cellColor == ColorOtherDate ||
-                                                cellColor == MaterialTheme.colorScheme.surfaceVariant
-                                            ) Color(0xFF263238) else Color.White,
+                                            color = when (cellColor) {
+                                                ColorMidCycleEstimate -> Color(0xFF332500)
+                                                ColorPeriod, ColorPredicted -> Color.White
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                             fontWeight = if (isToday) FontWeight.ExtraBold else FontWeight.Medium,
                                             fontSize = 13.sp
                                         )
@@ -550,6 +600,36 @@ internal fun MenstrualTrackerScreen(
         }
     }
 }
+
+@Composable
+private fun CycleEntryFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+    disabledTextColor = MaterialTheme.colorScheme.onSurface,
+    errorTextColor = MaterialTheme.colorScheme.onSurface,
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    errorContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    cursorColor = MaterialTheme.colorScheme.primary,
+    errorCursorColor = MaterialTheme.colorScheme.error,
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+    disabledBorderColor = MaterialTheme.colorScheme.outlineVariant,
+    errorBorderColor = MaterialTheme.colorScheme.error,
+    focusedLabelColor = MaterialTheme.colorScheme.primary,
+    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    errorLabelColor = MaterialTheme.colorScheme.error,
+    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant
+)
+
+@Composable
+private fun CycleEntryTextStyle(): TextStyle = MaterialTheme.typography.bodyLarge.copy(
+    fontWeight = FontWeight.SemiBold,
+    color = MaterialTheme.colorScheme.onSurface
+)
 
 @Composable
 private fun CycleEstimateNotice() {

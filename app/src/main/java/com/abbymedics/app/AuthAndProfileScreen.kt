@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -72,7 +73,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -94,9 +94,94 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.util.Locale
+
+private const val NO_KNOWN_ALLERGIES = "No known allergies"
+private const val NO_KNOWN_CONDITIONS = "No known conditions"
+private const val SELECTION_SEPARATOR = "\n"
+
+private val commonAllergyOptions = listOf(
+    NO_KNOWN_ALLERGIES,
+    "Penicillins",
+    "Cephalosporins",
+    "Sulfonamide medicines",
+    "Aspirin / NSAIDs",
+    "Other medicines",
+    "Foods",
+    "Latex",
+    "Other / unsure"
+)
+
+private val commonHealthConditionOptions = listOf(
+    NO_KNOWN_CONDITIONS,
+    "Asthma",
+    "Diabetes",
+    "High blood pressure",
+    "HIV",
+    "Heart / cardiovascular disease",
+    "Kidney disease",
+    "Liver disease",
+    "Tuberculosis (TB)",
+    "Epilepsy / seizures",
+    "Sickle cell disease",
+    "Malaria (current / recent)",
+    "Other / not listed"
+)
+
+private fun selectionSet(serialized: String): Set<String> =
+    serialized.split(SELECTION_SEPARATOR).filter(String::isNotBlank).toSet()
+
+private fun toggleSelection(serialized: String, option: String, exclusiveOption: String): String {
+    val current = selectionSet(serialized)
+    val updated = when {
+        option in current -> current - option
+        option == exclusiveOption -> setOf(option)
+        else -> current - exclusiveOption + option
+    }
+    return updated.joinToString(SELECTION_SEPARATOR)
+}
+
+private fun displaySelection(serialized: String, emptyText: String): String =
+    selectionSet(serialized).takeIf { it.isNotEmpty() }?.joinToString(", ") ?: emptyText
+
+/** Strong, theme-aware text and hint colors for profile and registration inputs. */
+@Composable
+private fun ProfileFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+    disabledTextColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.60f),
+    errorTextColor = MaterialTheme.colorScheme.onSurface,
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    errorContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    cursorColor = MaterialTheme.colorScheme.primary,
+    errorCursorColor = MaterialTheme.colorScheme.error,
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+    disabledBorderColor = MaterialTheme.colorScheme.outlineVariant,
+    errorBorderColor = MaterialTheme.colorScheme.error,
+    focusedLabelColor = MaterialTheme.colorScheme.primary,
+    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    errorLabelColor = MaterialTheme.colorScheme.error,
+    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    focusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    disabledLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    errorLeadingIconColor = MaterialTheme.colorScheme.error
+)
+
+@Composable
+private fun ProfileFieldTextStyle() = MaterialTheme.typography.bodyLarge.copy(
+    fontWeight = FontWeight.SemiBold,
+    color = MaterialTheme.colorScheme.onSurface
+)
 
 @Composable
 internal fun RegistrationScreen(
@@ -112,7 +197,12 @@ internal fun RegistrationScreen(
     var heightUnit by rememberSaveable { mutableStateOf("cm") }
     var weightVal by rememberSaveable { mutableStateOf("60") }
     var weightUnit by rememberSaveable { mutableStateOf("kg") }
-    var enableReminders by rememberSaveable { mutableStateOf(true) }
+    var allergies by rememberSaveable { mutableStateOf("") }
+    var allergyDetails by rememberSaveable { mutableStateOf("") }
+    var healthConditions by rememberSaveable { mutableStateOf("") }
+    var otherHealthCondition by rememberSaveable { mutableStateOf("") }
+    var healthNotes by rememberSaveable { mutableStateOf("") }
+
     var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     val hVal = heightVal.toFloatOrNull() ?: 0f
@@ -125,16 +215,22 @@ internal fun RegistrationScreen(
         heightVal = hVal,
         heightUnit = heightUnit,
         weightVal = wVal,
-        weightUnit = weightUnit
+        weightUnit = weightUnit,
+        allergies = allergies,
+        allergyDetails = allergyDetails,
+        healthConditions = healthConditions,
+        otherHealthCondition = otherHealthCondition,
+        healthNotes = healthNotes
     )
     val calculatedBmi = tempProfile.bmi
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF4F7F9))
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
+            .imePadding()
     ) {
         // Top App Bar Header
         Row(
@@ -156,13 +252,13 @@ internal fun RegistrationScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
-                            tint = Color(0xFF002B36)
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
                 Surface(
                     shape = CircleShape,
-                    color = Color(0xFF008099),
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(38.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -178,7 +274,7 @@ internal fun RegistrationScreen(
                     text = "Abby Medics",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF002B36)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
 
@@ -186,13 +282,13 @@ internal fun RegistrationScreen(
                 Text(
                     text = "Better Health",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF6B7C85),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
                     text = "Brighter Tomorrow",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF6B7C85)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -216,16 +312,16 @@ internal fun RegistrationScreen(
                             text = "Let’s personalize your health profile",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF002B36)
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Help Abby Medics provide accurate health insights and recommendations for you.",
+                        text = "Keep important personal and self-reported health information together in one place.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFF4A606A)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(14.dp))
-                        StepperHeader(currentStep = currentStep, totalSteps = 3)
+                        StepperHeader(currentStep = currentStep, totalSteps = 4)
                     }
 
                     DoctorHeroIllustration(modifier = Modifier.padding(start = 8.dp))
@@ -236,13 +332,13 @@ internal fun RegistrationScreen(
                 item {
                     Card(
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE)),
-                        border = BorderStroke(1.dp, Color(0xFFFFCDD2))
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
                     ) {
                         Text(
                             text = errorMessage ?: "",
                             modifier = Modifier.padding(14.dp),
-                            color = Color(0xFFC62828),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
                         )
@@ -257,8 +353,8 @@ internal fun RegistrationScreen(
                     item {
                         Card(
                             shape = RoundedCornerShape(24.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            border = BorderStroke(1.dp, Color(0xFFE6EEF2)),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                         ) {
                             Column(
@@ -269,23 +365,19 @@ internal fun RegistrationScreen(
                                 OutlinedTextField(
                                     value = email,
                                     onValueChange = { email = it },
-                                    label = { Text("Email (Optional)", color = Color(0xFF5B6E75)) },
-                                    placeholder = { Text("you@example.com", color = Color(0xFF90A4AE)) },
+                                    label = { Text("Email (Optional)") },
+                                    placeholder = { Text("you@example.com") },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Default.Email,
                                             contentDescription = null,
-                                            tint = Color(0xFF78909C)
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
                                     shape = RoundedCornerShape(16.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = Color(0xFFF8FAFC),
-                                        unfocusedContainerColor = Color(0xFFF8FAFC),
-                                        focusedBorderColor = Color(0xFF008099),
-                                        unfocusedBorderColor = Color(0xFFE1E9EE)
-                                    ),
+                                    textStyle = ProfileFieldTextStyle(),
+                                    colors = ProfileFieldColors(),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                                     singleLine = true
                                 )
@@ -302,27 +394,23 @@ internal fun RegistrationScreen(
                                         text = "Age (years)",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF002B36)
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     OutlinedTextField(
                                         value = age,
                                         onValueChange = { age = it },
-                                        placeholder = { Text("25", color = Color(0xFF90A4AE)) },
+                                        placeholder = { Text("25") },
                                         leadingIcon = {
                                             Icon(
                                                 imageVector = Icons.Default.DateRange,
                                                 contentDescription = null,
-                                                tint = Color(0xFF78909C)
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         },
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
                                         shape = RoundedCornerShape(16.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = Color(0xFFF8FAFC),
-                                            unfocusedContainerColor = Color(0xFFF8FAFC),
-                                            focusedBorderColor = Color(0xFF008099),
-                                            unfocusedBorderColor = Color(0xFFE1E9EE)
-                                        ),
+                                        textStyle = ProfileFieldTextStyle(),
+                                        colors = ProfileFieldColors(),
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                         singleLine = true
                                     )
@@ -373,8 +461,8 @@ internal fun RegistrationScreen(
                     item {
                         Card(
                             shape = RoundedCornerShape(24.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            border = BorderStroke(1.dp, Color(0xFFE6EEF2)),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                         ) {
                             Column(
@@ -382,44 +470,40 @@ internal fun RegistrationScreen(
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 Text(
-                                    text = "Contact Details",
+                                    text = "Optional Contact Details",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF002B36)
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Enter a phone number to enable SMS or WhatsApp medicine reminders on this device.",
+                                    text = "You may add a phone number to your local profile. It is not used to send reminders.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF5B6E75)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
 
                                 OutlinedTextField(
                                     value = phoneNumber,
                                     onValueChange = { phoneNumber = it },
-                                    label = { Text("Phone Number", color = Color(0xFF5B6E75)) },
-                                    placeholder = { Text("+255 712 345 678", color = Color(0xFF90A4AE)) },
+                                    label = { Text("Phone number (optional)") },
+                                    placeholder = { Text("+255 712 345 678") },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Default.Person,
                                             contentDescription = null,
-                                            tint = Color(0xFF78909C)
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
                                     shape = RoundedCornerShape(16.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = Color(0xFFF8FAFC),
-                                        unfocusedContainerColor = Color(0xFFF8FAFC),
-                                        focusedBorderColor = Color(0xFF008099),
-                                        unfocusedBorderColor = Color(0xFFE1E9EE)
-                                    ),
+                                    textStyle = ProfileFieldTextStyle(),
+                                    colors = ProfileFieldColors(),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                     singleLine = true
                                 )
                                 Text(
-                                    text = "Include country code, e.g. +255 for Tanzania.",
+                                    text = "If entered, include the country code, e.g. +255 for Tanzania.",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF78909C)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
 
                                 DividerSpacer()
@@ -450,22 +534,18 @@ internal fun RegistrationScreen(
                                         }
                                         Column {
                                             Text(
-                                                text = "Enable Health Reminders",
+                                                text = "Medication reminders on this device",
                                                 style = MaterialTheme.typography.titleMedium,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF002B36)
+                                                color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
-                                                text = "Receive notifications for doses & tips",
+                                                text = "This version uses Android notifications. SMS and WhatsApp reminder delivery is not connected. The optional phone number is saved only in this local profile.",
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = Color(0xFF5B6E75)
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
-                                    Switch(
-                                        checked = enableReminders,
-                                        onCheckedChange = { enableReminders = it }
-                                    )
                                 }
                             }
                         }
@@ -473,12 +553,52 @@ internal fun RegistrationScreen(
                 }
 
                 3 -> {
-                    // STEP 3: Review & Final Confirmation
                     item {
                         Card(
                             shape = RoundedCornerShape(24.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            border = BorderStroke(1.dp, Color(0xFFE6EEF2)),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Text(
+                                    text = "Health History (optional)",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Share allergies and health conditions you already know about. This is self-reported profile information, not a diagnosis or treatment recommendation.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                HealthHistoryFields(
+                                    allergies = allergies,
+                                    onAllergiesChange = { allergies = it },
+                                    allergyDetails = allergyDetails,
+                                    onAllergyDetailsChange = { allergyDetails = it },
+                                    healthConditions = healthConditions,
+                                    onHealthConditionsChange = { healthConditions = it },
+                                    otherHealthCondition = otherHealthCondition,
+                                    onOtherHealthConditionChange = { otherHealthCondition = it },
+                                    healthNotes = healthNotes,
+                                    onHealthNotesChange = { healthNotes = it }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                4 -> {
+                    // STEP 4: Review & Final Confirmation
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(24.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                         ) {
                             Column(
@@ -489,7 +609,7 @@ internal fun RegistrationScreen(
                                     text = "Profile Summary",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF002B36)
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
 
                                 Row(
@@ -498,14 +618,14 @@ internal fun RegistrationScreen(
                                 ) {
                                     Surface(
                                         shape = CircleShape,
-                                        color = Color(0xFF008099),
+                                        color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(54.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = Icons.Default.Person,
                                                 contentDescription = null,
-                                                tint = Color.White,
+                                                tint = MaterialTheme.colorScheme.onPrimary,
                                                 modifier = Modifier.size(28.dp)
                                             )
                                         }
@@ -515,12 +635,12 @@ internal fun RegistrationScreen(
                                             text = if (phoneNumber.isNotBlank()) phoneNumber else "Local User Profile",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF002B36)
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
                                             text = if (email.isNotBlank()) email else "No email provided",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFF5B6E75)
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -535,6 +655,48 @@ internal fun RegistrationScreen(
                                     SummaryValueItem(label = "Age", value = if (age.isNotBlank()) "$age yrs" else "N/A")
                                     SummaryValueItem(label = "Height", value = if (heightVal.isNotBlank()) "$heightVal $heightUnit" else "N/A")
                                     SummaryValueItem(label = "Weight", value = if (weightVal.isNotBlank()) "$weightVal $weightUnit" else "N/A")
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Patient-entered health history",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Allergies: ${displaySelection(allergies, "Not provided")}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (allergyDetails.isNotBlank()) {
+                                            Text("Allergy details: ${allergyDetails.trim()}", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        Text(
+                                            text = "Conditions: ${displaySelection(healthConditions, "Not provided")}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (otherHealthCondition.isNotBlank()) {
+                                            Text("Other condition: ${otherHealthCondition.trim()}", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        if (healthNotes.isNotBlank()) {
+                                            Text("Additional notes: ${healthNotes.trim()}", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        Text(
+                                            text = "Saved only in this local profile; these entries are not independently verified.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
 
                                 if (calculatedBmi > 0f) {
@@ -585,6 +747,9 @@ internal fun RegistrationScreen(
                                     currentStep = 3
                                 }
                             }
+                        } else if (currentStep == 3) {
+                            errorMessage = null
+                            currentStep = 4
                         } else {
                             errorMessage = null
                             onSaveProfile(
@@ -594,7 +759,12 @@ internal fun RegistrationScreen(
                                     email = trimmedEmail,
                                     age = ageValue ?: 0,
                                     heightVal = heightValue ?: 0f,
-                                    weightVal = weightValue ?: 0f
+                                    weightVal = weightValue ?: 0f,
+                                    allergies = allergies.trim(),
+                                    allergyDetails = allergyDetails.trim(),
+                                    healthConditions = healthConditions,
+                                    otherHealthCondition = otherHealthCondition.trim(),
+                                    healthNotes = healthNotes.trim()
                                 )
                             )
                         }
@@ -603,23 +773,23 @@ internal fun RegistrationScreen(
                         .fillMaxWidth()
                         .height(56.dp),
                     shape = RoundedCornerShape(50.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF008099))
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Text(
-                            text = if (currentStep < 3) "Continue" else "Complete Profile",
+                            text = if (currentStep < 4) "Continue" else "Complete Profile",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onPrimary
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -635,9 +805,134 @@ internal fun RegistrationScreen(
 }
 
 @Composable
+private fun HealthHistoryFields(
+    allergies: String,
+    onAllergiesChange: (String) -> Unit,
+    allergyDetails: String,
+    onAllergyDetailsChange: (String) -> Unit,
+    healthConditions: String,
+    onHealthConditionsChange: (String) -> Unit,
+    otherHealthCondition: String,
+    onOtherHealthConditionChange: (String) -> Unit,
+    healthNotes: String,
+    onHealthNotesChange: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "Allergies and sensitivities",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = "Select all known allergies. Add the specific medicine or food and any reaction if you know it.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        MultiSelectChipGrid(
+            selectedValues = allergies,
+            options = commonAllergyOptions,
+            exclusiveOption = NO_KNOWN_ALLERGIES,
+            onSelectionChange = onAllergiesChange
+        )
+        OutlinedTextField(
+            value = allergyDetails,
+            onValueChange = { onAllergyDetailsChange(it.take(300)) },
+            label = { Text("Specific allergies or reactions (optional)") },
+            placeholder = { Text("For example, the medicine/food and what reaction occurred") },
+            modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
+            shape = RoundedCornerShape(16.dp),
+            textStyle = ProfileFieldTextStyle(),
+            colors = ProfileFieldColors(),
+            minLines = 2,
+            maxLines = 3
+        )
+
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "Health conditions",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = "Select conditions that you know apply to you. The list is for your record and does not diagnose a condition.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        MultiSelectChipGrid(
+            selectedValues = healthConditions,
+            options = commonHealthConditionOptions,
+            exclusiveOption = NO_KNOWN_CONDITIONS,
+            onSelectionChange = onHealthConditionsChange
+        )
+        OutlinedTextField(
+            value = otherHealthCondition,
+            onValueChange = { onOtherHealthConditionChange(it.take(160)) },
+            label = { Text("Other condition (optional)") },
+            placeholder = { Text("Add a condition not listed") },
+            modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
+            shape = RoundedCornerShape(16.dp),
+            textStyle = ProfileFieldTextStyle(),
+            colors = ProfileFieldColors(),
+            singleLine = true
+        )
+        OutlinedTextField(
+            value = healthNotes,
+            onValueChange = { onHealthNotesChange(it.take(500)) },
+            label = { Text("Additional health notes (optional)") },
+            placeholder = { Text("Anything else you want included in your health profile") },
+            modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
+            shape = RoundedCornerShape(16.dp),
+            textStyle = ProfileFieldTextStyle(),
+            colors = ProfileFieldColors(),
+            minLines = 2,
+            maxLines = 4
+        )
+        Text(
+            text = "Saved only in this local profile. These details are self-reported and are not independently verified.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun MultiSelectChipGrid(
+    selectedValues: String,
+    options: List<String>,
+    exclusiveOption: String,
+    onSelectionChange: (String) -> Unit
+) {
+    val selected = selectionSet(selectedValues)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        options.chunked(2).forEach { rowOptions ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rowOptions.forEach { option ->
+                    FilterChip(
+                        selected = option in selected,
+                        onClick = {
+                            onSelectionChange(toggleSelection(selectedValues, option, exclusiveOption))
+                        },
+                        label = {
+                            Text(option, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (rowOptions.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
 private fun StepperHeader(
     currentStep: Int,
-    totalSteps: Int = 3
+    totalSteps: Int = 4
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
@@ -651,8 +946,8 @@ private fun StepperHeader(
                 Surface(
                     shape = CircleShape,
                     color = when {
-                        isActive || isDone -> Color(0xFF008099)
-                        else -> Color(0xFFE2EEF2)
+                        isActive || isDone -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.surfaceVariant
                     },
                     modifier = Modifier.size(28.dp)
                 ) {
@@ -661,7 +956,7 @@ private fun StepperHeader(
                             text = step.toString(),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = if (isActive || isDone) Color.White else Color(0xFF6B828E)
+                            color = if (isActive || isDone) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -672,7 +967,7 @@ private fun StepperHeader(
                             .width(28.dp)
                             .height(3.dp)
                             .background(
-                                color = if (isDone) Color(0xFF008099) else Color(0xFFD0E4EC),
+                                color = if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                 shape = CircleShape
                             )
                     )
@@ -688,22 +983,23 @@ private fun StepperHeader(
                 text = "Step $currentStep of $totalSteps",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF008099)
+                color = MaterialTheme.colorScheme.primary
             )
             Text(
                 text = "•",
                 style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFF6B828E)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
                 text = when (currentStep) {
                     1 -> "Personal Details"
-                    2 -> "Contact & Notifications"
+                    2 -> "Contact Details"
+                    3 -> "Health History"
                     else -> "Review & Complete"
                 },
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF002B36)
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
     }
@@ -737,15 +1033,15 @@ private fun DoctorHeroIllustration(
         ) {
             Surface(
                 shape = CircleShape,
-                color = Color(0xFF008099),
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(48.dp),
-                border = BorderStroke(2.dp, Color.White)
+                border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.Person,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(26.dp)
                     )
                 }
@@ -753,7 +1049,7 @@ private fun DoctorHeroIllustration(
             Spacer(modifier = Modifier.height(4.dp))
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = Color.White,
+                color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 2.dp
             ) {
                 Row(
@@ -764,14 +1060,14 @@ private fun DoctorHeroIllustration(
                     Icon(
                         imageVector = Icons.Default.Favorite,
                         contentDescription = null,
-                        tint = Color(0xFF008099),
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(10.dp)
                     )
                     Text(
                         text = "Abby Care",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF002B36)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -825,7 +1121,7 @@ private fun GenderSegmentedSelector(
             text = "Gender",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF002B36)
+            color = MaterialTheme.colorScheme.onSurface
         )
 
         Row(
@@ -839,8 +1135,8 @@ private fun GenderSegmentedSelector(
                     .weight(1f)
                     .height(50.dp),
                 shape = RoundedCornerShape(16.dp),
-                color = if (isFemale) Color(0xFF008099) else Color(0xFFF4F8FA),
-                border = if (isFemale) null else BorderStroke(1.dp, Color(0xFFD0DEE5))
+                color = if (isFemale) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                border = if (isFemale) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
@@ -851,14 +1147,14 @@ private fun GenderSegmentedSelector(
                         text = "♀",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = if (isFemale) Color.White else Color(0xFF008099)
+                        color = if (isFemale) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Female",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = if (isFemale) Color.White else Color(0xFF2C3E50)
+                        color = if (isFemale) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -870,8 +1166,8 @@ private fun GenderSegmentedSelector(
                     .weight(1f)
                     .height(50.dp),
                 shape = RoundedCornerShape(16.dp),
-                color = if (isMale) Color(0xFF008099) else Color(0xFFF4F8FA),
-                border = if (isMale) null else BorderStroke(1.dp, Color(0xFFD0DEE5))
+                color = if (isMale) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                border = if (isMale) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
@@ -882,14 +1178,14 @@ private fun GenderSegmentedSelector(
                         text = "♂",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = if (isMale) Color.White else Color(0xFF008099)
+                        color = if (isMale) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Male",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = if (isMale) Color.White else Color(0xFF2C3E50)
+                        color = if (isMale) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -913,38 +1209,42 @@ private fun HeightWeightBox(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFFF8FAFC),
-        border = BorderStroke(1.dp, Color(0xFFE1E9EE))
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFF5B6E75),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.Medium
             )
             Spacer(modifier = Modifier.height(2.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = Color(0xFF78909C),
-                    modifier = Modifier.size(18.dp)
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
                 )
                 OutlinedTextField(
                     value = value,
                     onValueChange = onValueChange,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).bringFocusedInputIntoView(),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    textStyle = MaterialTheme.typography.titleMedium.copy(
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF002B36)
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 17.sp
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        cursorColor = MaterialTheme.colorScheme.primary,
                         focusedBorderColor = Color.Transparent,
                         unfocusedBorderColor = Color.Transparent,
                         focusedContainerColor = Color.Transparent,
@@ -956,24 +1256,25 @@ private fun HeightWeightBox(
                     Surface(
                         onClick = { expanded = true },
                         shape = RoundedCornerShape(8.dp),
-                        color = Color.White,
-                        border = BorderStroke(1.dp, Color(0xFFD0DEE5))
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
                                 text = unit,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF002B36)
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Icon(
                                 imageVector = Icons.Default.ArrowDropDown,
                                 contentDescription = null,
-                                tint = Color(0xFF5B6E75),
-                                modifier = Modifier.size(16.dp)
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
@@ -1005,6 +1306,7 @@ private fun BmiGaugeView(
 ) {
     val displayBmi = if (bmiValue > 0f) bmiValue else 22.0f
     val progressFraction = ((displayBmi - 12f) / (35f - 12f)).coerceIn(0.12f, 0.98f)
+    val trackColor = MaterialTheme.colorScheme.outlineVariant
 
     Box(
         modifier = modifier.size(100.dp, 80.dp),
@@ -1016,7 +1318,7 @@ private fun BmiGaugeView(
             val topLeft = Offset(strokeWidthPx / 2f, strokeWidthPx / 2f)
 
             drawArc(
-                color = Color(0xFFD5E8EC),
+                color = trackColor,
                 startAngle = 180f,
                 sweepAngle = 180f,
                 useCenter = false,
@@ -1050,14 +1352,14 @@ private fun BmiGaugeView(
             Text(
                 text = "BMI",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF5B6E75),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
                 text = "%.1f".format(Locale.US, displayBmi),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF002B36)
+                color = MaterialTheme.colorScheme.onSurface
             )
             Icon(
                 imageVector = Icons.Default.Favorite,
@@ -1076,8 +1378,8 @@ private fun BmiResultCard(
 ) {
     Card(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFF0F8FA)),
-        border = BorderStroke(1.dp, Color(0xFFD5E8EC)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1095,11 +1397,11 @@ private fun BmiResultCard(
                     text = "Your BMI Result",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF002B36)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
 
                 val (badgeBg, badgeTextColor, badgeText) = when {
-                    calculatedBmi <= 0f -> Triple(Color(0xFFE2ECEF), Color(0xFF5B6E75), "Enter Height & Weight")
+                    calculatedBmi <= 0f -> Triple(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurfaceVariant, "Enter Height & Weight")
                     calculatedBmi < 18.5f -> Triple(Color(0xFFFFF3E0), Color(0xFFE65100), "Underweight")
                     calculatedBmi < 25.0f -> Triple(Color(0xFFE8F5E9), Color(0xFF2E7D32), "Healthy Weight")
                     calculatedBmi < 30.0f -> Triple(Color(0xFFFFF8E1), Color(0xFFA04000), "Overweight")
@@ -1141,7 +1443,7 @@ private fun BmiResultCard(
                 Text(
                     text = explanation,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF4A606A)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -1157,13 +1459,13 @@ private fun SummaryValueItem(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFF78909C)
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
             text = value,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF002B36)
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }
@@ -1174,7 +1476,7 @@ private fun DividerSpacer() {
         modifier = Modifier
             .fillMaxWidth()
             .height(1.dp)
-            .background(Color(0xFFE6EEF2))
+            .background(MaterialTheme.colorScheme.outlineVariant)
     )
 }
 
@@ -1190,14 +1492,14 @@ private fun FooterPrivacyNote() {
         Icon(
             imageVector = Icons.Default.Lock,
             contentDescription = null,
-            tint = Color(0xFF78909C),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(16.dp)
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = "Your information stays on this device and is not shared.",
             style = MaterialTheme.typography.bodySmall,
-            color = Color(0xFF78909C),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
     }
@@ -1293,20 +1595,12 @@ internal fun UserProfileScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xFF008099),
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
+                    PatientInitialAvatarView(
+                        email = profile.email.ifBlank { profile.phoneNumber },
+                        profilePhotoUri = profile.profilePhotoUri,
+                        size = 44.dp,
+                        showDefaultPersonIcon = true
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (contactSummary.isBlank()) "Local profile on this device" else contactSummary,
@@ -1488,16 +1782,33 @@ private fun PersonalInfoSubTab(
     var weightVal by rememberSaveable(profile) { mutableStateOf(profile.weightVal.takeIf { it > 0f }?.toString() ?: "") }
     var weightUnit by rememberSaveable(profile) { mutableStateOf(profile.weightUnit) }
     var profilePhotoUri by rememberSaveable(profile) { mutableStateOf(profile.profilePhotoUri) }
+    var allergies by rememberSaveable(profile) { mutableStateOf(profile.allergies) }
+    var allergyDetails by rememberSaveable(profile) { mutableStateOf(profile.allergyDetails) }
+    var healthConditions by rememberSaveable(profile) { mutableStateOf(profile.healthConditions) }
+    var otherHealthCondition by rememberSaveable(profile) { mutableStateOf(profile.otherHealthCondition) }
+    var healthNotes by rememberSaveable(profile) { mutableStateOf(profile.healthNotes) }
 
+    val context = LocalContext.current
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        uri?.let { profilePhotoUri = it.toString() }
-    }
+        uri?.let { selectedUri ->
+            runCatching {
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        selectedUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {}
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            galleryLauncher.launch("image/*")
+                val internalFile = java.io.File(context.filesDir, "patient_profile_photo.jpg")
+                context.contentResolver.openInputStream(selectedUri)?.use { input ->
+                    internalFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                val permanentUri = Uri.fromFile(internalFile).toString()
+                profilePhotoUri = permanentUri
+                onUpdateProfile(profile.copy(profilePhotoUri = permanentUri))
+            }
         }
     }
 
@@ -1517,8 +1828,8 @@ private fun PersonalInfoSubTab(
         // Avatar Card
         Card(
             shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = BorderStroke(1.dp, Color(0xFFE6EEF2)),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1528,23 +1839,19 @@ private fun PersonalInfoSubTab(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 PatientInitialAvatarView(
-                    email = profile.email.ifBlank { profile.phoneNumber }
+                    email = profile.email.ifBlank { profile.phoneNumber },
+                    profilePhotoUri = profilePhotoUri
                 )
 
                 OutlinedButton(
                     onClick = {
-                        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            Manifest.permission.READ_MEDIA_IMAGES
-                        } else {
-                            Manifest.permission.READ_EXTERNAL_STORAGE
-                        }
-                        permissionLauncher.launch(permission)
+                        galleryLauncher.launch("image/*")
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, Color(0xFFD0DEE5))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    Text("Upload Photo from Gallery", fontWeight = FontWeight.Bold, color = Color(0xFF008099))
+                    Text("Upload Photo from Gallery", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -1552,8 +1859,8 @@ private fun PersonalInfoSubTab(
         // Contact Details Card
         Card(
             shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = BorderStroke(1.dp, Color(0xFFE6EEF2)),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1565,58 +1872,50 @@ private fun PersonalInfoSubTab(
                     text = "Contact details",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF002B36)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 OutlinedTextField(
                     value = phoneNumber,
                     onValueChange = { phoneNumber = it },
-                    label = { Text("Phone number", color = Color(0xFF5B6E75)) },
-                    placeholder = { Text("+255 700 000 000", color = Color(0xFF90A4AE)) },
+                    label = { Text("Phone number") },
+                    placeholder = { Text("+255 700 000 000") },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.Phone,
                             contentDescription = null,
-                            tint = Color(0xFF78909C)
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
                     shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color(0xFFF8FAFC),
-                        unfocusedContainerColor = Color(0xFFF8FAFC),
-                        focusedBorderColor = Color(0xFF008099),
-                        unfocusedBorderColor = Color(0xFFE1E9EE)
-                    ),
+                    textStyle = ProfileFieldTextStyle(),
+                    colors = ProfileFieldColors(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     singleLine = true
                 )
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it },
-                    label = { Text("Email address", color = Color(0xFF5B6E75)) },
-                    placeholder = { Text("patient@example.com", color = Color(0xFF90A4AE)) },
+                    label = { Text("Email address") },
+                    placeholder = { Text("patient@example.com") },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.Email,
                             contentDescription = null,
-                            tint = Color(0xFF78909C)
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
                     shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color(0xFFF8FAFC),
-                        unfocusedContainerColor = Color(0xFFF8FAFC),
-                        focusedBorderColor = Color(0xFF008099),
-                        unfocusedBorderColor = Color(0xFFE1E9EE)
-                    ),
+                    textStyle = ProfileFieldTextStyle(),
+                    colors = ProfileFieldColors(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     singleLine = true
                 )
                 Text(
                     text = "These details are stored locally on this device for your medical records.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF5B6E75)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Button(
                     onClick = { onUpdateProfile(profile.copy(phoneNumber = phoneNumber.trim(), email = email.trim())) },
@@ -1632,8 +1931,8 @@ private fun PersonalInfoSubTab(
         // Personal Information / Health Metrics & Demographics Card
         Card(
             shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = BorderStroke(1.dp, Color(0xFFE6EEF2)),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1645,7 +1944,7 @@ private fun PersonalInfoSubTab(
                     text = "Personal Information",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF002B36)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
 
                 // Gender Segmented Selector (Female / Male options only)
@@ -1660,27 +1959,23 @@ private fun PersonalInfoSubTab(
                         text = "Age (years)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF002B36)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     OutlinedTextField(
                         value = age,
                         onValueChange = { age = it },
-                        placeholder = { Text("25", color = Color(0xFF90A4AE)) },
+                        placeholder = { Text("25") },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.DateRange,
                                 contentDescription = null,
-                                tint = Color(0xFF78909C)
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
                         shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color(0xFFF8FAFC),
-                            unfocusedContainerColor = Color(0xFFF8FAFC),
-                            focusedBorderColor = Color(0xFF008099),
-                            unfocusedBorderColor = Color(0xFFE1E9EE)
-                        ),
+                        textStyle = ProfileFieldTextStyle(),
+                        colors = ProfileFieldColors(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true
                     )
@@ -1751,6 +2046,56 @@ private fun PersonalInfoSubTab(
                 }
             }
         }
+
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "Health History",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                HealthHistoryFields(
+                    allergies = allergies,
+                    onAllergiesChange = { allergies = it },
+                    allergyDetails = allergyDetails,
+                    onAllergyDetailsChange = { allergyDetails = it },
+                    healthConditions = healthConditions,
+                    onHealthConditionsChange = { healthConditions = it },
+                    otherHealthCondition = otherHealthCondition,
+                    onOtherHealthConditionChange = { otherHealthCondition = it },
+                    healthNotes = healthNotes,
+                    onHealthNotesChange = { healthNotes = it }
+                )
+                Button(
+                    onClick = {
+                        onUpdateProfile(
+                            profile.copy(
+                                allergies = allergies.trim(),
+                                allergyDetails = allergyDetails.trim(),
+                                healthConditions = healthConditions,
+                                otherHealthCondition = otherHealthCondition.trim(),
+                                healthNotes = healthNotes.trim()
+                            )
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                ) {
+                    Text("Save health history", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }
 
@@ -1759,7 +2104,7 @@ private fun QrCodeSubTab() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("abby_medics_qr_prefs", Context.MODE_PRIVATE) }
     var url by rememberSaveable {
-        mutableStateOf(prefs.getString("repo_url", "https://github.com/mbonair/abbymedics") ?: "https://github.com/mbonair/abbymedics")
+        mutableStateOf(prefs.getString("repo_url", "https://github.com/Mbonair/AbbyMedics") ?: "https://github.com/Mbonair/AbbyMedics")
     }
 
     val qrBitmap = remember(url) {
@@ -1811,7 +2156,7 @@ private fun QrCodeSubTab() {
                     prefs.edit().putString("repo_url", newUrl).apply()
                 },
                 label = { Text("GitHub / App Download URL") },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
                 shape = RoundedCornerShape(16.dp),
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
@@ -1978,17 +2323,25 @@ private fun SettingsSubTab(
                         text = "System Notifications & Reminders",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF002B36)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Surface(
                         shape = RoundedCornerShape(50.dp),
-                        color = if (notificationsGranted) Color(0xFFE8F5E9) else Color(0xFFFFEBEE)
+                        color = if (notificationsGranted) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.errorContainer
+                        }
                     ) {
                         Text(
                             text = if (notificationsGranted) "✓ Allowed" else "⚠️ Permission Required",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (notificationsGranted) Color(0xFF2E7D32) else Color(0xFFC62828),
+                            color = if (notificationsGranted) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            },
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -1997,7 +2350,7 @@ private fun SettingsSubTab(
                 Text(
                     text = "Abby Medics uses Android system notifications to display dose alarms, pre-alerts, hydration reminders, and daily health tips on your status bar and notification panel.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF5B6E75)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 if (!notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -2007,7 +2360,10 @@ private fun SettingsSubTab(
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF008099))
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
                     ) {
                         Text("Allow Android System Notifications", fontWeight = FontWeight.Bold)
                     }
@@ -2019,8 +2375,8 @@ private fun SettingsSubTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("⏰ Medication Dose Alarms & Pre-Alerts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color(0xFF002B36))
-                        Text("Pre-reminders (15m, 10m, 5m) & exact time ringing alarms.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF5B6E75))
+                        Text("⏰ Medication Dose Alarms & Pre-Alerts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Text("Pre-reminders (15m, 10m, 5m) & exact time ringing alarms.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(
                         checked = doseRemindersEnabled,
@@ -2041,8 +2397,8 @@ private fun SettingsSubTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("💧 Daily Hydration Reminders", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color(0xFF002B36))
-                        Text("Periodic water intake notifications between 07:00 and 21:00.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF5B6E75))
+                        Text("💧 Daily Hydration Reminders", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Text("Periodic water intake notifications between 07:00 and 21:00.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(
                         checked = waterRemindersEnabled,
@@ -2059,8 +2415,8 @@ private fun SettingsSubTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("💡 Daily Health Tips Notifications", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color(0xFF002B36))
-                        Text("Delivers today's medical health tip directly to your notification shade.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF5B6E75))
+                        Text("💡 Daily Health Tips Notifications", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Text("Delivers today's medical health tip directly to your notification shade.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(
                         checked = healthTipNotificationsEnabled,
@@ -2073,7 +2429,7 @@ private fun SettingsSubTab(
 
                 Spacer(modifier = Modifier.height(2.dp))
 
-                Text("Test Notification Pathways", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color(0xFF002B36))
+                Text("Test Notification Pathways", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2084,9 +2440,9 @@ private fun SettingsSubTab(
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, Color(0xFFD0DEE5))
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
-                        Text("Test Dose", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF008099))
+                        Text("Test Dose", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     }
 
                     OutlinedButton(
@@ -2095,9 +2451,9 @@ private fun SettingsSubTab(
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, Color(0xFFD0DEE5))
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
-                        Text("Test Water", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF008099))
+                        Text("Test Water", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     }
 
                     OutlinedButton(
@@ -2106,9 +2462,9 @@ private fun SettingsSubTab(
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, Color(0xFFD0DEE5))
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
-                        Text("Test Tip", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF008099))
+                        Text("Test Tip", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -2223,6 +2579,7 @@ private fun FeedbackSubTab() {
                 label = { Text("Your feedback (max 200 words)...") },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bringFocusedInputIntoView()
                     .height(140.dp)
             )
 
@@ -2282,12 +2639,12 @@ private fun AboutSubTab() {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("About Abby Medics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text("Version: 1.2.0 (Production Clinical Edition)", style = MaterialTheme.typography.bodyMedium)
+            Text("Version: 2.1.0 (Clinical Testing Edition)", style = MaterialTheme.typography.bodyMedium)
             Text("Developer: Abby Medics Clinical Engineering Team", style = MaterialTheme.typography.bodySmall)
 
             OutlinedButton(
                 onClick = {
-                    updateStatus = "You are running the latest version (v1.2.0)."
+                    updateStatus = "You are running the latest version (v2.1.0 Clinical Testing Edition)."
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -2323,14 +2680,14 @@ internal fun AbbyTopBar(
         ) {
             Surface(
                 shape = CircleShape,
-                color = Color(0xFF008099),
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(40.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.Favorite,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -2340,12 +2697,12 @@ internal fun AbbyTopBar(
                     text = "Abby Medics",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF002B36)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = "Better Health. Brighter Tomorrow.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF6B7C85)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -2360,18 +2717,18 @@ internal fun AbbyTopBar(
                         onClick = onNotificationClick,
                         modifier = Modifier
                             .size(40.dp)
-                            .background(Color(0xFFE0F2F1), CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Notifications,
                             contentDescription = "Notifications",
-                            tint = Color(0xFF008099),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                     Surface(
                         shape = CircleShape,
-                        color = Color(0xFFC62828),
+                        color = MaterialTheme.colorScheme.error,
                         modifier = Modifier
                             .size(10.dp)
                             .align(Alignment.TopEnd)
@@ -2381,7 +2738,7 @@ internal fun AbbyTopBar(
 
             Surface(
                 shape = CircleShape,
-                color = Color(0xFF008099),
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
                     .size(40.dp)
                     .then(if (onProfileClick != null) Modifier.clickable(onClick = onProfileClick) else Modifier)
@@ -2390,7 +2747,7 @@ internal fun AbbyTopBar(
                     Icon(
                         imageVector = Icons.Default.Person,
                         contentDescription = "Profile",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(22.dp)
                     )
                 }

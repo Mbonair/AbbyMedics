@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [DemoDoseRecord::class, MedicationPlanEntity::class, MenstrualLogEntity::class],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class AbbyMedicsDatabase : RoomDatabase() {
@@ -135,6 +135,16 @@ abstract class AbbyMedicsDatabase : RoomDatabase() {
                 )
             }
         }
+
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE demo_medications ADD COLUMN diagnosedCondition TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE demo_medications ADD COLUMN conditionStgCode TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE demo_medications ADD COLUMN conditionStgPrintedPage INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE demo_medications ADD COLUMN conditionStgPdfPage INTEGER DEFAULT NULL")
+            }
+        }
+
         private val seedStarterPlan = object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 createMedicationTable(
@@ -142,7 +152,8 @@ abstract class AbbyMedicsDatabase : RoomDatabase() {
                     includeCourseFields = true,
                     includeScheduleDays = true,
                     includePlanDetails = true,
-                    includeReviewFields = true
+                    includeReviewFields = true,
+                    includeConditionFields = true
                 )
                 db.execSQL(
                     """
@@ -182,7 +193,8 @@ abstract class AbbyMedicsDatabase : RoomDatabase() {
                         MIGRATION_7_8,
                         MIGRATION_8_9,
                         MIGRATION_9_10,
-                        MIGRATION_10_11
+                        MIGRATION_10_11,
+                        MIGRATION_11_12
                     )
                     .addCallback(seedStarterPlan)
                     .build()
@@ -194,7 +206,8 @@ abstract class AbbyMedicsDatabase : RoomDatabase() {
             includeCourseFields: Boolean,
             includeScheduleDays: Boolean = false,
             includePlanDetails: Boolean = false,
-            includeReviewFields: Boolean = false
+            includeReviewFields: Boolean = false,
+            includeConditionFields: Boolean = false
         ) {
             val courseColumns = if (includeCourseFields) {
                 ", startDateKey TEXT NOT NULL DEFAULT '', courseDurationDays INTEGER DEFAULT NULL"
@@ -216,6 +229,11 @@ abstract class AbbyMedicsDatabase : RoomDatabase() {
             } else {
                 ""
             }
+            val conditionColumns = if (includeConditionFields) {
+                ", diagnosedCondition TEXT NOT NULL DEFAULT '', conditionStgCode TEXT NOT NULL DEFAULT '', conditionStgPrintedPage INTEGER DEFAULT NULL, conditionStgPdfPage INTEGER DEFAULT NULL"
+            } else {
+                ""
+            }
             db.execSQL(
                 """
                 CREATE TABLE IF NOT EXISTS demo_medications (
@@ -224,7 +242,7 @@ abstract class AbbyMedicsDatabase : RoomDatabase() {
                     strength TEXT NOT NULL,
                     sampleTimesCsv TEXT NOT NULL,
                     isArchived INTEGER NOT NULL,
-                    createdAtMillis INTEGER NOT NULL$courseColumns$scheduleDaysColumn$planDetailsColumns$reviewColumns
+                    createdAtMillis INTEGER NOT NULL$courseColumns$scheduleDaysColumn$planDetailsColumns$reviewColumns$conditionColumns
                 )
                 """.trimIndent()
             )

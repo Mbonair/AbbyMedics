@@ -6,6 +6,11 @@ internal data class UserProfile(
     val hasLocalProfile: Boolean = false,
     val email: String = "",
     val phoneNumber: String = "",
+    val allergies: String = "",
+    val allergyDetails: String = "",
+    val healthConditions: String = "",
+    val otherHealthCondition: String = "",
+    val healthNotes: String = "",
 
     val gender: String = "Female",
     val age: Int = 0,
@@ -46,6 +51,11 @@ internal object UserProfilePreferences {
             hasLocalProfile = hasLocalProfile,
             email = prefs.getString("email", "") ?: "",
             phoneNumber = prefs.getString("phone_number", "") ?: "",
+            allergies = prefs.getString("health_allergies", "") ?: "",
+            allergyDetails = prefs.getString("health_allergy_details", "") ?: "",
+            healthConditions = prefs.getString("health_conditions", "") ?: "",
+            otherHealthCondition = prefs.getString("health_other_condition", "") ?: "",
+            healthNotes = prefs.getString("health_notes", "") ?: "",
 
             gender = sanitizedGender,
             age = prefs.getInt("age", 0),
@@ -63,6 +73,11 @@ internal object UserProfilePreferences {
             .putBoolean("has_local_profile", profile.hasLocalProfile)
             .putString("email", profile.email)
             .putString("phone_number", profile.phoneNumber)
+            .putString("health_allergies", profile.allergies)
+            .putString("health_allergy_details", profile.allergyDetails)
+            .putString("health_conditions", profile.healthConditions)
+            .putString("health_other_condition", profile.otherHealthCondition)
+            .putString("health_notes", profile.healthNotes)
 
             .putString("gender", profile.gender)
             .putInt("age", profile.age)

@@ -36,7 +36,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.abbymedics.app.data.DemoDoseRecord
+import com.abbymedics.app.data.DOSE_OUTCOME_MISSED
 import com.abbymedics.app.data.DOSE_OUTCOME_NOT_TAKEN
 import com.abbymedics.app.data.DOSE_OUTCOME_SKIPPED
 import com.abbymedics.app.data.DOSE_OUTCOME_TAKEN
@@ -71,7 +71,8 @@ internal fun ActiveMedicationCard(
     onRecordDemoDose: (MedicationPlanEntity, String, String) -> Unit,
     onScheduleDemoSnooze: (MedicationPlanEntity, String, Long) -> Boolean,
     onUndoDemoDose: (DemoDoseRecord) -> Unit,
-    onOpenMedicines: () -> Unit
+    onOpenMedicines: () -> Unit,
+    onOpenHistory: () -> Unit
 ) {
     val scheduledTimes = medication.sampleTimes().sortedBy { homeMinuteOfDay(it) ?: Int.MAX_VALUE }
     val pendingTime = if (isScheduledToday) {
@@ -79,6 +80,34 @@ internal fun ActiveMedicationCard(
             todayDoseRecords.none { it.medicationId == medication.id && it.scheduledTime == time }
         }
     } else null
+    var showVisualGuide by remember(medication.id) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val userProfile = remember { UserProfilePreferences.load(context) }
+
+    if (showVisualGuide) {
+        MedicationVisualGuideDialog(
+            medicationName = medication.name,
+            strength = medication.strength,
+            dosageInstructions = medication.exampleDoseText.ifBlank { medication.exampleForm },
+            administrationRoute = medication.exampleRoute.ifBlank { medication.exampleForm },
+            scheduledTime = pendingTime.orEmpty(),
+            canRecordDose = pendingTime != null,
+            userProfile = userProfile,
+            onMarkTaken = {
+                pendingTime?.let { onRecordDemoDose(medication, it, DOSE_OUTCOME_TAKEN) }
+                showVisualGuide = false
+            },
+            onRecordNotTaken = {
+                pendingTime?.let { onRecordDemoDose(medication, it, DOSE_OUTCOME_NOT_TAKEN) }
+                showVisualGuide = false
+            },
+            onSkip = {
+                pendingTime?.let { onRecordDemoDose(medication, it, DOSE_OUTCOME_SKIPPED) }
+                showVisualGuide = false
+            },
+            onDismiss = { showVisualGuide = false }
+        )
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -260,6 +289,8 @@ internal fun ActiveMedicationCard(
                 }
             }
 
+            MedicationGuideEntry(onClick = { showVisualGuide = true })
+
             // Scheduled Doses Slots & Adherence Action Buttons
             if (isScheduledToday) {
                 scheduledTimes.forEach { scheduledTime ->
@@ -268,10 +299,6 @@ internal fun ActiveMedicationCard(
                     }
                     DoseSlotRow(
                         scheduledTime = scheduledTime,
-                        medicationName = medication.name,
-                        strength = medication.strength,
-                        dosageInstructions = medication.exampleDoseText.ifBlank { medication.exampleForm },
-                        administrationRoute = medication.exampleRoute.ifBlank { medication.exampleForm },
                         record = record,
                         onRemindLater = { delayMinutes ->
                             onScheduleDemoSnooze(medication, scheduledTime, delayMinutes)
@@ -279,7 +306,8 @@ internal fun ActiveMedicationCard(
                         onRecord = { outcome ->
                             onRecordDemoDose(medication, scheduledTime, outcome)
                         },
-                        onUndoRecord = { record?.let { onUndoDemoDose(it) } }
+                        onUndoRecord = { record?.let { onUndoDemoDose(it) } },
+                        onOpenHistory = onOpenHistory
                     )
                 }
             } else {
@@ -298,6 +326,59 @@ internal fun ActiveMedicationCard(
             ) {
                 Text("View medication plans", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             }
+        }
+    }
+}
+
+@Composable
+private fun MedicationGuideEntry(onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "View Visual Guide & Administration",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "View guidance for this medication plan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
@@ -342,48 +423,17 @@ private fun homeCurrentMinuteOfDay(): Int {
 @Composable
 private fun DoseSlotRow(
     scheduledTime: String,
-    medicationName: String,
-    strength: String,
-    dosageInstructions: String,
-    administrationRoute: String,
     record: DemoDoseRecord?,
     onRemindLater: (Long) -> Boolean,
     onRecord: (String) -> Unit,
-    onUndoRecord: () -> Unit
+    onUndoRecord: () -> Unit,
+    onOpenHistory: () -> Unit
 ) {
     var showUndoConfirmation by remember { mutableStateOf(false) }
     var showNotTakenConfirmation by remember { mutableStateOf(false) }
     var showSkipConfirmation by remember { mutableStateOf(false) }
     var showSnoozeOptions by remember { mutableStateOf(false) }
-    var showVisualGuide by remember { mutableStateOf(false) }
     var snoozeStatus by remember(scheduledTime) { mutableStateOf<String?>(null) }
-
-    val context = LocalContext.current
-    val userProfile = remember { UserProfilePreferences.load(context) }
-
-    if (showVisualGuide) {
-        MedicationVisualGuideDialog(
-            medicationName = medicationName,
-            strength = strength,
-            dosageInstructions = dosageInstructions,
-            administrationRoute = administrationRoute,
-            scheduledTime = scheduledTime,
-            userProfile = userProfile,
-            onMarkTaken = {
-                onRecord(DOSE_OUTCOME_TAKEN)
-                showVisualGuide = false
-            },
-            onRecordNotTaken = {
-                onRecord(DOSE_OUTCOME_NOT_TAKEN)
-                showVisualGuide = false
-            },
-            onSkip = {
-                onRecord(DOSE_OUTCOME_SKIPPED)
-                showVisualGuide = false
-            },
-            onDismiss = { showVisualGuide = false }
-        )
-    }
 
     if (showUndoConfirmation) {
         AlertDialog(
@@ -479,6 +529,7 @@ private fun DoseSlotRow(
                 Text(
                     text = record?.let {
                         val outcomeLabel = when (it.outcome) {
+                            DOSE_OUTCOME_MISSED -> "Missed — no response before next dose"
                             DOSE_OUTCOME_NOT_TAKEN -> "Marked not taken"
                             DOSE_OUTCOME_SKIPPED -> "Marked skipped"
                             else -> "Marked taken"
@@ -492,62 +543,18 @@ private fun DoseSlotRow(
 
             if (record != null) {
                 OutlinedButton(
-                    onClick = { showUndoConfirmation = true },
+                    onClick = {
+                        if (record.outcome == DOSE_OUTCOME_MISSED) onOpenHistory()
+                        else showUndoConfirmation = true
+                    },
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Undo", color = MaterialTheme.colorScheme.error)
-                }
-            }
-        }
-
-        // View Visual Guide Card
-        Surface(
-            onClick = { showVisualGuide = true },
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "View Visual Guide & Administration",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Watch how to take this medication correctly.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        if (record.outcome == DOSE_OUTCOME_MISSED) "Review in History" else "Undo",
+                        color = if (record.outcome == DOSE_OUTCOME_MISSED) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.error
                     )
                 }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
             }
         }
 

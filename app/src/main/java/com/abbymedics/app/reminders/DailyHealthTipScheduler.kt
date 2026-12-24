@@ -101,7 +101,8 @@ class DailyHealthTipWorker(
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val title = "💡 TODAY'S HEALTH TIP • Abby Medics"
+            val language = AppLanguagePreferences.load(appContext)
+            val title = localizedText(language, "💡 TODAY'S HEALTH TIP • Abby Medics")
             val message = "${todayTip.title}: ${todayTip.shortSummary}"
 
             val builder = NotificationCompat.Builder(appContext, HEALTH_TIP_CHANNEL_ID)

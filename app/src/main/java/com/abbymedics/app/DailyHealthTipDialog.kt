@@ -10,11 +10,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -43,6 +48,7 @@ internal fun DailyHealthTipDialog(
     tip: HealthTip,
     onDismissTip: () -> Unit
 ) {
+    val (isSharingTip, shareHealthTip) = rememberHealthTipShareAction()
     AlertDialog(
         onDismissRequest = onDismissTip,
         title = {
@@ -101,6 +107,28 @@ internal fun DailyHealthTipDialog(
         confirmButton = {
             TextButton(onClick = onDismissTip) {
                 Text("Close (Disappears until tomorrow)")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = { shareHealthTip(tip) },
+                enabled = !isSharingTip
+            ) {
+                if (isSharingTip) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (isSharingTip) "Preparing..." else "Share")
             }
         }
     )

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,12 +24,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -55,14 +57,17 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import com.abbymedics.app.data.DemoDoseRecord
+import com.abbymedics.app.data.DOSE_OUTCOME_MISSED
 import com.abbymedics.app.data.DOSE_OUTCOME_NOT_TAKEN
 import com.abbymedics.app.data.DOSE_OUTCOME_SKIPPED
 import com.abbymedics.app.data.DOSE_OUTCOME_TAKEN
+import com.abbymedics.app.data.HealthTip
 import com.abbymedics.app.data.MedicationPlanEntity
 import com.abbymedics.app.data.HealthTipsRepository
 import com.abbymedics.app.data.sampleTimes
@@ -107,6 +112,7 @@ internal fun HomeOverviewScreen(
     }
     val totalSlots = todayScheduledPlans.sumOf { it.sampleTimes().size }
     val takenCount = recordedForActivePlans.count { it.outcome == DOSE_OUTCOME_TAKEN }
+    val missedCount = recordedForActivePlans.count { it.outcome == DOSE_OUTCOME_MISSED }
     val notTakenCount = recordedForActivePlans.count { it.outcome == DOSE_OUTCOME_NOT_TAKEN }
     val skippedCount = recordedForActivePlans.count { it.outcome == DOSE_OUTCOME_SKIPPED }
     val nextSevenDays = buildNextSevenDaySchedule(
@@ -181,7 +187,8 @@ internal fun HomeOverviewScreen(
                     onRecordDemoDose = onRecordDemoDose,
                     onScheduleDemoSnooze = onScheduleDemoSnooze,
                     onUndoDemoDose = onUndoDemoDose,
-                    onOpenMedicines = onOpenMedicines
+                    onOpenMedicines = onOpenMedicines,
+                    onOpenHistory = onOpenHistory
                 )
             }
         }
@@ -191,6 +198,7 @@ internal fun HomeOverviewScreen(
             if (todayScheduledPlans.isNotEmpty()) {
                 TodayProgressCard(
                     takenCount = takenCount,
+                    missedCount = missedCount,
                     notTakenCount = notTakenCount,
                     skippedCount = skippedCount,
                     totalCount = totalSlots
@@ -198,7 +206,7 @@ internal fun HomeOverviewScreen(
             }
         }
 
-        QuickTipCard(todayTip.title, todayTip.shortSummary, todayTip.sourceName, todayTip.reviewedAt)
+        QuickTipCard(tip = todayTip)
         HomeShortcutRow(
             onOpenMedicines = onOpenMedicines,
             onOpenHistory = onOpenHistory
@@ -207,6 +215,9 @@ internal fun HomeOverviewScreen(
         if (medicationPlans.any { !it.isArchived }) {
             UpcomingWeekScheduleCard(days = nextSevenDays, currentMinute = currentMinute)
         }
+
+        Spacer(modifier = Modifier.height(4.dp))
+        AdMobBanner()
     }
 }
 
@@ -215,6 +226,7 @@ private fun HomeGreetingHero(
     appLanguage: AppLanguage
 ) {
     val colors = MaterialTheme.colorScheme
+    val isChristmas = remember { isChristmasSeason() }
     val now = Calendar.getInstance()
     val greeting = when (now.get(Calendar.HOUR_OF_DAY)) {
         in 5..11 -> "Good morning!"
@@ -224,82 +236,128 @@ private fun HomeGreetingHero(
     val dateLocale = if (appLanguage == AppLanguage.SWAHILI) Locale.forLanguageTag("sw") else Locale.getDefault()
     val date = SimpleDateFormat("EEE, d MMM", dateLocale).format(Date())
 
+    val cardBorder = if (isChristmas) {
+        BorderStroke(1.5.dp, Color(0xFFD32F2F).copy(alpha = 0.45f))
+    } else {
+        BorderStroke(1.dp, colors.outlineVariant)
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
         color = colors.surface,
         contentColor = colors.onSurface,
-        border = BorderStroke(1.dp, colors.outlineVariant),
+        border = cardBorder,
         tonalElevation = 1.dp
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(176.dp)
-                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1.22f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (isChristmas) {
+                SnowflakesBackground(
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(176.dp)
+                    .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = greeting,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Stay on track with your medications today.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = colors.onSurfaceVariant
-                )
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = colors.secondaryContainer,
-                    contentColor = colors.onSecondaryContainer,
-                    border = BorderStroke(1.dp, colors.outlineVariant)
+                Column(
+                    modifier = Modifier.weight(1.22f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Text(
+                        text = if (isChristmas) "$greeting 🎄" else greeting,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (isChristmas && appLanguage == AppLanguage.SWAHILI)
+                            "Heri ya Krismasi! Endelea kufuata ratiba yako ya dawa leo."
+                        else if (isChristmas)
+                            "Merry Christmas! Stay on track with your medications today."
+                        else
+                            "Stay on track with your medications today.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.onSurfaceVariant
+                    )
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.DateRange,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = date,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.onSecondaryContainer,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = colors.secondaryContainer,
+                            contentColor = colors.onSecondaryContainer,
+                            border = BorderStroke(1.dp, colors.outlineVariant)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DateRange,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = date,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.onSecondaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (isChristmas) {
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = Color(0xFFD32F2F).copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, Color(0xFFD32F2F).copy(alpha = 0.3f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "🎅 Christmas",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFC62828),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-            }
-            Box(
-                modifier = Modifier.weight(0.78f).fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
                 Box(
-                    modifier = Modifier
-                        .size(126.dp)
-                        .background(colors.primaryContainer.copy(alpha = 0.42f), CircleShape)
-                )
-                AppPngAsset(
-                    fileName = "doctor_harmonized.png",
-                    contentDescription = "Illustration of a doctor",
-                    modifier = Modifier.fillMaxSize().padding(start = 2.dp, top = 2.dp)
-                )
+                    modifier = Modifier.weight(0.78f).fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(126.dp)
+                            .background(
+                                if (isChristmas) Color(0xFFE8F5E9) else colors.primaryContainer.copy(alpha = 0.42f),
+                                CircleShape
+                            )
+                    )
+                    AppPngAsset(
+                        fileName = "doctor_harmonized.png",
+                        contentDescription = "Illustration of a doctor",
+                        modifier = Modifier.fillMaxSize().padding(start = 2.dp, top = 2.dp)
+                    )
+                }
             }
         }
     }
@@ -339,6 +397,7 @@ internal fun HomeReminderDialog(
                     rows.forEach { (name, time, outcome) ->
                         val state = when (outcome) {
                             DOSE_OUTCOME_TAKEN -> "Recorded as taken"
+                            DOSE_OUTCOME_MISSED -> "Missed — no response before the next scheduled dose"
                             DOSE_OUTCOME_NOT_TAKEN -> "Recorded as not taken"
                             DOSE_OUTCOME_SKIPPED -> "Recorded as skipped"
                             else -> "No dose entry yet"
@@ -389,7 +448,8 @@ internal fun AppPngAsset(
 }
 
 @Composable
-private fun QuickTipCard(title: String, summary: String, sourceName: String, reviewedAt: String) {
+private fun QuickTipCard(tip: HealthTip) {
+    val (isSharingTip, shareHealthTip) = rememberHealthTipShareAction()
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
@@ -412,23 +472,46 @@ private fun QuickTipCard(title: String, summary: String, sourceName: String, rev
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = title,
+                    text = tip.title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = summary,
+                    text = tip.shortSummary,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "Source: $sourceName · Reviewed: $reviewedAt",
+                    text = "Source: ${tip.sourceName} · Reviewed: ${tip.reviewedAt}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Text("›", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                IconButton(
+                    onClick = { shareHealthTip(tip) },
+                    enabled = !isSharingTip
+                ) {
+                    if (isSharingTip) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share today's health tip",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -639,6 +722,7 @@ private fun UpcomingWeekScheduleCard(days: List<ScheduledDayPreview>, currentMin
                                 if (day.isToday) {
                                     val outcomeLabel = when (slot.recordedOutcome) {
                                         DOSE_OUTCOME_TAKEN -> "Marked taken"
+                                        DOSE_OUTCOME_MISSED -> "Missed — no response before the next scheduled dose"
                                         DOSE_OUTCOME_NOT_TAKEN -> "Marked not taken"
                                         DOSE_OUTCOME_SKIPPED -> "Marked skipped"
                                         else -> if (
@@ -759,12 +843,14 @@ private fun NextSampleSlotCard(
 @Composable
 private fun TodayProgressCard(
     takenCount: Int,
+    missedCount: Int,
     notTakenCount: Int,
     skippedCount: Int,
     totalCount: Int
 ) {
     val safeTotalCount = totalCount.coerceAtLeast(0)
     val safeTakenCount = takenCount.coerceIn(0, safeTotalCount)
+    val safeMissedCount = missedCount.coerceIn(0, safeTotalCount)
     val safeNotTakenCount = notTakenCount.coerceIn(0, safeTotalCount)
     val safeSkippedCount = skippedCount.coerceIn(0, safeTotalCount)
     val progress = if (safeTotalCount == 0) 0f
@@ -790,6 +876,10 @@ private fun TodayProgressCard(
                 style = MaterialTheme.typography.bodyLarge
             )
             Text(
+                text = "$safeMissedCount automatically marked missed (no response before next dose)",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(
                 text = "$safeNotTakenCount marked not taken",
                 style = MaterialTheme.typography.bodyMedium
             )
@@ -798,7 +888,7 @@ private fun TodayProgressCard(
                 style = MaterialTheme.typography.bodyMedium
             )
             Text(
-                text = "${(safeTotalCount - safeTakenCount - safeNotTakenCount - safeSkippedCount).coerceAtLeast(0)} doses not recorded yet",
+                text = "${(safeTotalCount - safeTakenCount - safeMissedCount - safeNotTakenCount - safeSkippedCount).coerceAtLeast(0)} doses not recorded yet",
                 style = MaterialTheme.typography.bodyMedium
             )
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())

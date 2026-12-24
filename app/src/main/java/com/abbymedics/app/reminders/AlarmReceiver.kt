@@ -9,8 +9,13 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.abbymedics.app.AppLanguage
+import com.abbymedics.app.AppLanguagePreferences
 import com.abbymedics.app.R
+import com.abbymedics.app.localizedText
 import com.abbymedics.app.data.todayDateKey
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 
 class AlarmReceiver : BroadcastReceiver() {
 
@@ -26,12 +31,18 @@ class AlarmReceiver : BroadcastReceiver() {
         val minutesBefore = intent.getIntExtra("minutes_before", 0)
 
         val appContext = context.applicationContext
+        val language = AppLanguagePreferences.load(appContext)
+        val strengthSuffix = if (strength.isNotBlank()) " ($strength)" else ""
 
         if (isPreReminder) {
             // Post pre-reminder alert (15m, 10m, 5m) to Android notification panel
             val notificationId = (medicationId * 31 + scheduledTime.hashCode() + minutesBefore).toInt()
-            val title = "💧 Upcoming Dose Alert ($minutesBefore mins remaining)"
-            val message = "Upcoming Dose in $minutesBefore mins ($scheduledTime): $medicationName ${if (strength.isNotBlank()) "($strength)" else ""}. $dosageInstructions"
+            val title = localizedText(language, "⏰ $minutesBefore minutes to your next dose, warrior!")
+            val message = if (language == AppLanguage.SWAHILI) {
+                "Dozi inayofuata saa $scheduledTime kwa $medicationName$strengthSuffix. $dosageInstructions"
+            } else {
+                "Upcoming dose at $scheduledTime for $medicationName$strengthSuffix. $dosageInstructions"
+            }
 
             val builder = NotificationCompat.Builder(appContext, "demo_reminders")
                 .setSmallIcon(R.drawable.ic_notification)
@@ -64,11 +75,22 @@ class AlarmReceiver : BroadcastReceiver() {
 
             // Post exact-time notification to notification bar as well
             val notificationId = (medicationId * 31 + scheduledTime.hashCode()).toInt()
+            val dueTitle = localizedText(language, "⏰ DOSE DUE NOW • Stay strong, warrior!")
+            val dueText = if (language == AppLanguage.SWAHILI) {
+                "Habari! Ni muda wa kutumia $medicationName$strengthSuffix ($scheduledTime)."
+            } else {
+                "Good day warrior! Time to take your $medicationName$strengthSuffix ($scheduledTime)."
+            }
+            val dueBigText = if (language == AppLanguage.SWAHILI) {
+                "Muda wa kutumia $medicationName ($scheduledTime). $dosageInstructions"
+            } else {
+                "Time to take $medicationName ($scheduledTime). $dosageInstructions"
+            }
             val builder = NotificationCompat.Builder(appContext, "demo_reminders")
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("⏰ DOSE DUE NOW • Abby Medics")
-                .setContentText("Good day warrior! Time to take your $medicationName ${if (strength.isNotBlank()) "($strength)" else ""}.")
-                .setStyle(NotificationCompat.BigTextStyle().bigText("Time to take $medicationName ($scheduledTime). $dosageInstructions"))
+                .setContentTitle(dueTitle)
+                .setContentText(dueText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(dueBigText))
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setFullScreenIntent(
@@ -85,6 +107,20 @@ class AlarmReceiver : BroadcastReceiver() {
             val notifications = NotificationManagerCompat.from(appContext)
             if (notifications.areNotificationsEnabled()) {
                 notifications.notify(notificationId, builder.build())
+            }
+        }
+
+        // Schedule next occurrence for future days
+        if (medicationId != -1L) {
+            runCatching {
+                val db = com.abbymedics.app.data.AbbyMedicsDatabase.getInstance(appContext)
+                val plan = runBlocking {
+                    db.medicationPlanDao().observeAll().first().firstOrNull { it.id == medicationId }
+                }
+                if (plan != null) {
+                    val dueAtMillis = scheduledAtMillis(todayDateKey(), scheduledTime) ?: System.currentTimeMillis()
+                    scheduleAlarmsForOccurrence(appContext, plan, scheduledTime, dueAtMillis)
+                }
             }
         }
     }
@@ -123,18 +159,34 @@ class AlarmReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    pendingIntent
-                )
-            } else {
-                alarmManager.setExact(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    pendingIntent
-                )
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+                    alarmManager.set(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtMillis,
+                        pendingIntent
+                    )
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtMillis,
+                        pendingIntent
+                    )
+                } else {
+                    alarmManager.set(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtMillis,
+                        pendingIntent
+                    )
+                }
+            }.onFailure {
+                runCatching {
+                    alarmManager.set(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtMillis,
+                        pendingIntent
+                    )
+                }
             }
         }
     }

@@ -11,7 +11,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,6 +26,7 @@ internal fun MedicationVisualGuideDialog(
     dosageInstructions: String,
     administrationRoute: String, // "Oral", "Injection", "Sublingual", "Buccal", "Per Vaginal"
     scheduledTime: String,
+    canRecordDose: Boolean = true,
     userProfile: UserProfile,
     onMarkTaken: () -> Unit,
     onRecordNotTaken: () -> Unit,
@@ -59,7 +59,8 @@ internal fun MedicationVisualGuideDialog(
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Scheduled Dose Alert • $scheduledTime",
+                    text = if (scheduledTime.isBlank()) "Medication Administration Guide"
+                    else "Next scheduled dose • $scheduledTime",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -151,38 +152,46 @@ internal fun MedicationVisualGuideDialog(
             }
         },
         confirmButton = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = onMarkTaken,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Mark as Taken")
-                }
-                Row(
+            if (canRecordDose) {
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = onRecordNotTaken,
-                        modifier = Modifier.weight(1f)
+                    Button(
+                        onClick = onMarkTaken,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Not Taken")
+                        Text("Mark as Taken")
                     }
-                    OutlinedButton(
-                        onClick = onSkip,
-                        modifier = Modifier.weight(1f)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Skip")
+                        OutlinedButton(
+                            onClick = onRecordNotTaken,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Not Taken")
+                        }
+                        OutlinedButton(
+                            onClick = onSkip,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Skip")
+                        }
                     }
                 }
+            }
+            if (canRecordDose) {
                 TextButton(
                     onClick = onDismiss,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Dismiss Reminder")
+                    Text("Close guide")
+                }
+            } else {
+                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                    Text("Close guide")
                 }
             }
         }

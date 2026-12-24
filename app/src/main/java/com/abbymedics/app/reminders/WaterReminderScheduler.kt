@@ -92,13 +92,14 @@ class WaterReminderWorker(
             val notifications = NotificationManagerCompat.from(appContext)
             if (!notifications.areNotificationsEnabled()) return
 
+            val language = AppLanguagePreferences.load(appContext)
             val builder = NotificationCompat.Builder(appContext, WATER_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("💧 Daily Hydration Reminder • Abby Medics")
-                .setContentText("Time to drink a glass of water! Goal: 8 glasses daily (07:00 to 21:00).")
+                .setContentTitle(localizedText(language, "💧 Hydration reminder • Abby Medics"))
+                .setContentText(localizedText(language, "If appropriate for you, take a moment to drink water."))
                 .setStyle(
                     NotificationCompat.BigTextStyle()
-                        .bigText("Stay hydrated for optimal medication absorption & recovery. Drink a glass of water now (Goal: 8 glasses daily).")
+                        .bigText(localizedText(language, "If appropriate for you, take a moment to drink water. Follow any fluid guidance given by your care team."))
                 )
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)

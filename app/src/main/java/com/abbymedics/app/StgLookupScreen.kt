@@ -59,6 +59,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -69,14 +72,20 @@ import com.abbymedics.app.data.StgQuickReferenceRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 
 @Composable
-internal fun StgLookupScreen(contentPadding: PaddingValues) {
+internal fun StgLookupScreen(
+    contentPadding: PaddingValues,
+    initialPageNumber: Int? = null,
+    onInitialPageHandled: () -> Unit = {}
+) {
     val context = LocalContext.current
     var catalog by remember { mutableStateOf<StgQuickReferenceCatalog?>(null) }
     var loadFailed by remember { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedPageNumber by rememberSaveable { mutableStateOf<Int?>(null) }
+    var selectedChapterNumber by rememberSaveable { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(Unit) {
         runCatching {
@@ -91,6 +100,15 @@ internal fun StgLookupScreen(contentPadding: PaddingValues) {
     }
 
     val loadedCatalog = catalog
+    LaunchedEffect(loadedCatalog, initialPageNumber, onInitialPageHandled) {
+        val requestedPage = initialPageNumber ?: return@LaunchedEffect
+        val currentCatalog = loadedCatalog ?: return@LaunchedEffect
+        if (currentCatalog.pages.any { it.number == requestedPage }) {
+            selectedChapterNumber = null
+            selectedPageNumber = requestedPage
+            onInitialPageHandled()
+        }
+    }
     if (loadedCatalog == null) {
         Column(
             modifier = Modifier
@@ -103,7 +121,7 @@ internal fun StgLookupScreen(contentPadding: PaddingValues) {
         ) {
             if (loadFailed) {
                 Text(
-                    text = "The STG/NEMLIT reference could not be loaded. Close and reopen this tab.",
+                    text = "The STG/NEMLIT index could not be loaded. Close and reopen this tab.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.error,
                     fontWeight = FontWeight.Bold
@@ -116,7 +134,7 @@ internal fun StgLookupScreen(contentPadding: PaddingValues) {
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = "Loading Tanzania STG/NEMLIT quick reference...",
+                    text = "Loading the complete Tanzania STG/NEMLIT...",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
@@ -127,6 +145,9 @@ internal fun StgLookupScreen(contentPadding: PaddingValues) {
         val selectedPage = loadedCatalog.pages.firstOrNull {
             it.number == selectedPageNumber
         }
+        val selectedChapter = loadedCatalog.chapters.firstOrNull {
+            it.number == selectedChapterNumber
+        }
         if (selectedPage != null) {
             StgQuickReferencePageScreen(
                 catalog = loadedCatalog,
@@ -135,12 +156,21 @@ internal fun StgLookupScreen(contentPadding: PaddingValues) {
                 onBack = { selectedPageNumber = null },
                 onSelectPage = { selectedPageNumber = it }
             )
+        } else if (selectedChapter != null) {
+            StgChapterTopicsScreen(
+                catalog = loadedCatalog,
+                chapter = selectedChapter,
+                contentPadding = contentPadding,
+                onBack = { selectedChapterNumber = null },
+                onOpenPage = { selectedPageNumber = it }
+            )
         } else {
             StgQuickReferenceBrowseScreen(
                 catalog = loadedCatalog,
                 contentPadding = contentPadding,
                 searchQuery = searchQuery,
                 onSearchQueryChange = { searchQuery = it },
+                onOpenChapter = { selectedChapterNumber = it },
                 onOpenPage = { selectedPageNumber = it }
             )
         }
@@ -153,16 +183,37 @@ private fun StgQuickReferenceBrowseScreen(
     contentPadding: PaddingValues,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
+    onOpenChapter: (Int) -> Unit,
     onOpenPage: (Int) -> Unit
 ) {
-    val terms = searchQuery.trim().lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+    val terms = normalizeSearchableText(searchQuery).split(Regex("\\s+")).filter { it.isNotBlank() }
+    val chapterTitles = remember(catalog) { catalog.chapters.associate { it.number to it.title } }
+    val searchableTopics = remember(catalog) {
+        catalog.topics.map { topic ->
+            topic to normalizeSearchableText(
+                "${topic.code} ${topic.title} ${chapterTitles[topic.chapterNumber].orEmpty()}"
+            )
+        }
+    }
+    val searchablePages = remember(catalog) {
+        catalog.pages.asSequence()
+            .filter { it.number > 30 }
+            .map { page -> page to normalizeSearchableText(page.text) }
+            .toList()
+    }
+    val matchingTopics = if (terms.isEmpty()) {
+        emptyList()
+    } else {
+        searchableTopics.filter { (_, searchableText) ->
+            terms.all { term -> searchableText.contains(term) }
+        }.map { it.first }
+    }
     val matchingPages = if (terms.isEmpty()) {
         emptyList()
     } else {
-        catalog.pages.filter { page ->
-            val searchableText = page.text.lowercase()
+        searchablePages.filter { (_, searchableText) ->
             terms.all { term -> searchableText.contains(term) }
-        }
+        }.map { it.first }
     }
 
     LazyColumn(
@@ -199,8 +250,9 @@ private fun StgQuickReferenceBrowseScreen(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = catalog.pageCount.toString() + " pages • " +
-                            catalog.entryCount + " condition entries • " +
-                            catalog.chapterCount + " chapter groups",
+                            catalog.printedPageCount + " numbered pages • " +
+                            catalog.entryCount + " condition/subcondition topics • " +
+                            catalog.chapterCount + " chapters",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -233,7 +285,7 @@ private fun StgQuickReferenceBrowseScreen(
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
-                        text = "Offline reference only. Abby Medics does not verify pharmacist credentials or authorize prescribing. Use current official guidance and local protocols.\n\n" + catalog.safetyNotice,
+                        text = catalog.safetyNotice,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isDark) Color(0xFFFFE0B2) else Color(0xFF5D4037)
                     )
@@ -265,7 +317,7 @@ private fun StgQuickReferenceBrowseScreen(
                             modifier = Modifier.size(22.dp)
                         )
                         Text(
-                            text = "Search STG Reference",
+                            text = "Search Full STG/NEMLIT",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -277,7 +329,7 @@ private fun StgQuickReferenceBrowseScreen(
                         onValueChange = onSearchQueryChange,
                         placeholder = {
                             Text(
-                                "Search condition, medicine, symptom or treatment...",
+                                "Search any condition, subcondition, medicine, dose or keyword...",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         },
@@ -288,7 +340,7 @@ private fun StgQuickReferenceBrowseScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().bringFocusedInputIntoView(),
                         shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -307,13 +359,14 @@ private fun StgQuickReferenceBrowseScreen(
         if (terms.isNotEmpty()) {
             item {
                 Text(
-                    text = matchingPages.size.toString() + " source pages matched",
+                    text = matchingTopics.size.toString() + " contents topics • " +
+                        matchingPages.size + " full-text source pages",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
             }
-            if (matchingPages.isEmpty()) {
+            if (matchingTopics.isEmpty() && matchingPages.isEmpty()) {
                 item {
                     Card(
                         shape = RoundedCornerShape(20.dp),
@@ -329,7 +382,62 @@ private fun StgQuickReferenceBrowseScreen(
                         )
                     }
                 }
-            } else {
+            }
+
+            if (matchingTopics.isNotEmpty()) {
+                item {
+                    Text(
+                        "Condition and subcondition headings",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                items(matchingTopics, key = { "${it.code}_${it.pdfPage}" }) { topic ->
+                    val chapterTitle = catalog.chapters.firstOrNull { it.number == topic.chapterNumber }?.title.orEmpty()
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenPage(topic.pdfPage) }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "${topic.code} • $chapterTitle • STG p. ${topic.printedPage} • PDF p. ${topic.pdfPage}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = topic.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Open original guideline page",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (matchingPages.isNotEmpty()) {
+                item {
+                    Text(
+                        "Full-text source pages",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
                 items(matchingPages, key = { it.number }) { page ->
                     Card(
                         shape = RoundedCornerShape(24.dp),
@@ -349,7 +457,9 @@ private fun StgQuickReferenceBrowseScreen(
                                 color = MaterialTheme.colorScheme.secondaryContainer
                             ) {
                                 Text(
-                                    text = page.chapterTitle + " • Page " + page.number,
+                                    text = page.chapterTitle +
+                                        (page.printedPage?.let { " • STG p. $it" } ?: "") +
+                                        " • PDF p. ${page.number}",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,
@@ -419,13 +529,13 @@ private fun StgQuickReferenceBrowseScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "How to use this quick reference",
+                            text = "About the official source",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Safety, scope and source notes • pages 2-3",
+                            text = "7th Edition 2026 • numbered pages map to the original PDF",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -457,7 +567,7 @@ private fun StgQuickReferenceBrowseScreen(
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onOpenPage(chapter.startPage) }
+                        .clickable { onOpenChapter(chapter.number) }
                 ) {
                     Column(
                         modifier = Modifier.padding(20.dp),
@@ -470,8 +580,8 @@ private fun StgQuickReferenceBrowseScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = chapter.entryCount.toString() + " condition entries • pages " +
-                                chapter.startPage + "-" + chapter.endPage,
+                            text = chapter.entryCount.toString() + " topics/subtopics • STG pages " +
+                                chapter.printedStartPage + "-" + chapter.printedEndPage,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -482,10 +592,110 @@ private fun StgQuickReferenceBrowseScreen(
             item {
                 Text(
                     text = "Source: " + catalog.publisher + ", " + catalog.edition +
-                        ". Each search result includes its original quick-reference page number.",
+                        ". Printed STG page numbers and PDF page numbers are shown on results.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StgChapterTopicsScreen(
+    catalog: StgQuickReferenceCatalog,
+    chapter: com.abbymedics.app.data.StgQuickReferenceChapter,
+    contentPadding: PaddingValues,
+    onBack: () -> Unit,
+    onOpenPage: (Int) -> Unit
+) {
+    val topics = catalog.topics.filter { it.chapterNumber == chapter.number }
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(contentPadding)
+            .padding(horizontal = 20.dp),
+        contentPadding = PaddingValues(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            OutlinedButton(
+                onClick = onBack,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Back to all chapters", color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Chapter ${chapter.number}: ${chapter.title}",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "${topics.size} official contents headings and subheadings • STG pages ${chapter.printedStartPage}-${chapter.printedEndPage}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        items(topics, key = { "${it.code}_${it.pdfPage}" }) { topic ->
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenPage(topic.pdfPage) }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = topic.code,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = topic.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "STG page ${topic.printedPage} • PDF page ${topic.pdfPage}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Open source page",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }
@@ -499,7 +709,7 @@ private fun StgQuickReferencePageScreen(
     onBack: () -> Unit,
     onSelectPage: (Int) -> Unit
 ) {
-    var showSourceLayout by rememberSaveable(page.number) { mutableStateOf(false) }
+    var showSourceLayout by rememberSaveable(page.number) { mutableStateOf(page.text.length < 300) }
     var sourceBitmap by remember(page.number) { mutableStateOf<Bitmap?>(null) }
     var sourceLoadFailed by remember(page.number) { mutableStateOf(false) }
     val context = LocalContext.current
@@ -557,7 +767,8 @@ private fun StgQuickReferencePageScreen(
                     color = MaterialTheme.colorScheme.secondaryContainer
                 ) {
                     Text(
-                        text = "Page " + page.number + " of " + catalog.pageCount,
+                        text = page.printedPage?.let { "STG p. $it • PDF p. ${page.number}" }
+                            ?: "PDF p. ${page.number} of ${catalog.pageCount}",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
@@ -587,7 +798,7 @@ private fun StgQuickReferencePageScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Quick-reference information. Use the full STG/NEMLIT, local protocols, clinical assessment and qualified prescribing authority.",
+                    text = "Search uses extracted text, so labels embedded in some diagrams and flowcharts may not appear in results. Open the original PDF page to review the complete layout. This app does not diagnose or authorize prescribing.",
                     modifier = Modifier.padding(16.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isDark) Color(0xFFFFE0B2) else Color(0xFF5D4037)
@@ -603,7 +814,7 @@ private fun StgQuickReferencePageScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
             ) {
                 Text(
-                    text = if (showSourceLayout) "Show readable text" else "View original PDF page",
+                    text = if (showSourceLayout) "Show extracted text" else "View original PDF page",
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onPrimary
                 )
@@ -614,7 +825,7 @@ private fun StgQuickReferencePageScreen(
             if (sourceLoadFailed) {
                 item {
                     Text(
-                        text = "The original page image could not be rendered. The searchable text remains available.",
+                        text = "The original page image could not be rendered. Extracted text may omit image-based diagrams; consult the official PDF or printed STG.",
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -652,6 +863,7 @@ private fun StgQuickReferencePageScreen(
                 StgStructuredContent(
                     pageText = page.text,
                     pageNumber = page.number,
+                    printedPage = page.printedPage,
                     sourceFile = catalog.sourceFile
                 )
             }
@@ -723,6 +935,14 @@ private fun StgHeroIllustration(
     }
 }
 
+private fun normalizeSearchableText(text: String): String = text
+    .lowercase(Locale.ROOT)
+    .replace("sj�gren�s", "sjogrens")
+    .replace("wernicke�s", "wernickes")
+    .replace('�', ' ')
+    .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+    .trim()
+
 private fun referenceSnippet(text: String, terms: List<String>): String {
     val normalized = text.replace(Regex("\\s+"), " ").trim()
     val firstMatch = terms
@@ -737,9 +957,9 @@ private fun referenceSnippet(text: String, terms: List<String>): String {
 }
 
 private fun renderStgSourcePage(context: Context, pageNumber: Int): Bitmap {
-    val sourcePdf = File(context.cacheDir, "stg_nemlit_2026_quick_reference.pdf")
+    val sourcePdf = File(context.cacheDir, "stg_nemlit_7th_edition_2026.pdf")
     if (!sourcePdf.exists() || sourcePdf.length() == 0L) {
-        context.assets.open("stg/stg_nemlit_2026_quick_reference.pdf").use { input ->
+        context.assets.open("stg/stg_nemlit_7th_edition_2026.pdf").use { input ->
             sourcePdf.outputStream().use { output -> input.copyTo(output) }
         }
     }
@@ -775,75 +995,9 @@ private fun renderStgSourcePage(context: Context, pageNumber: Int): Bitmap {
     }
 }
 
-internal data class StgSection(
-    val title: String,
-    val content: String,
-    val type: StgSectionType
-)
-
-internal enum class StgSectionType {
-    FIRST_LINE,
-    SECOND_LINE,
-    THIRD_LINE,
-    OTHER_MEDICINES,
-    BASELINE_TESTS,
-    NON_DRUG_CARE,
-    CRITICAL_REFERRAL,
-    GENERAL_NOTE
-}
-
-private fun parseStgPageContent(rawText: String): List<StgSection> {
-    val lines = rawText.split("\n").map { it.trim() }.filter { it.isNotBlank() }
-    val sections = mutableListOf<StgSection>()
-
-    var currentTitle = "Overview"
-    var currentBody = StringBuilder()
-
-    val keywords = listOf(
-        "First line", "Second line", "Third line", "Other medicines",
-        "Baseline tests", "Non-drug care", "Critical / referral", "Source section"
-    )
-
-    for (line in lines) {
-        val matchedKeyword = keywords.firstOrNull { line.startsWith(it, ignoreCase = true) }
-        if (matchedKeyword != null) {
-            if (currentBody.isNotEmpty()) {
-                sections.add(StgSection(currentTitle, currentBody.toString().trim(), sectionTypeOf(currentTitle)))
-                currentBody = StringBuilder()
-            }
-            currentTitle = matchedKeyword
-            val remainder = line.substring(matchedKeyword.length).trim().removePrefix(":").trim()
-            if (remainder.isNotEmpty()) {
-                currentBody.append(remainder).append(" ")
-            }
-        } else {
-            currentBody.append(line).append(" ")
-        }
-    }
-    if (currentBody.isNotEmpty()) {
-        sections.add(StgSection(currentTitle, currentBody.toString().trim(), sectionTypeOf(currentTitle)))
-    }
-    return sections
-}
-
-private fun sectionTypeOf(title: String): StgSectionType {
-    return when {
-        title.contains("First line", true) -> StgSectionType.FIRST_LINE
-        title.contains("Second line", true) -> StgSectionType.SECOND_LINE
-        title.contains("Third line", true) -> StgSectionType.THIRD_LINE
-        title.contains("Other medicines", true) -> StgSectionType.OTHER_MEDICINES
-        title.contains("Baseline tests", true) -> StgSectionType.BASELINE_TESTS
-        title.contains("Non-drug care", true) -> StgSectionType.NON_DRUG_CARE
-        title.contains("Critical", true) -> StgSectionType.CRITICAL_REFERRAL
-        else -> StgSectionType.GENERAL_NOTE
-    }
-}
-
 @Composable
-private fun StgStructuredContent(pageText: String, pageNumber: Int, sourceFile: String) {
-    val sections = remember(pageText) { parseStgPageContent(pageText) }
-    val isDark = isSystemInDarkTheme()
-
+private fun StgStructuredContent(pageText: String, pageNumber: Int, printedPage: Int?, sourceFile: String) {
+    val textBlocks = remember(pageText) { parseStgTextBlocks(pageText) }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Card(
             shape = RoundedCornerShape(16.dp),
@@ -859,13 +1013,14 @@ private fun StgStructuredContent(pageText: String, pageNumber: Int, sourceFile: 
                 Text("📚", style = MaterialTheme.typography.titleMedium)
                 Column {
                     Text(
-                        text = "Source page $pageNumber • $sourceFile",
+                        text = (printedPage?.let { "STG page $it • " } ?: "") +
+                            "PDF page $pageNumber • $sourceFile",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Structured Clinical Guidelines View",
+                        text = "Extracted source text • compare with the original PDF",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -873,82 +1028,241 @@ private fun StgStructuredContent(pageText: String, pageNumber: Int, sourceFile: 
             }
         }
 
-        if (sections.isEmpty()) {
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            if (textBlocks.isEmpty()) {
                 Text(
-                    text = pageText,
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "No selectable text on this page. Open the original PDF page above.",
+                    style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
-                    lineHeight = 22.sp,
-                    modifier = Modifier.padding(20.dp)
+                    modifier = Modifier.padding(18.dp)
                 )
-            }
-        } else {
-            sections.forEach { section ->
-                val (cardBg, borderColor, iconEmoji, titleColor) = if (isDark) {
-                    when (section.type) {
-                        StgSectionType.FIRST_LINE -> Quad(Color(0xFF1B3828), Color(0xFF2C563D), "🟢", Color(0xFF81C784))
-                        StgSectionType.SECOND_LINE -> Quad(Color(0xFF182D42), Color(0xFF264566), "🔵", Color(0xFF64B5F6))
-                        StgSectionType.THIRD_LINE, StgSectionType.OTHER_MEDICINES -> Quad(Color(0xFF153331), Color(0xFF21524F), "💊", Color(0xFF4DB6AC))
-                        StgSectionType.BASELINE_TESTS -> Quad(Color(0xFF281F38), Color(0xFF3F3158), "📊", Color(0xFFB388FF))
-                        StgSectionType.NON_DRUG_CARE -> Quad(Color(0xFF1B3828), Color(0xFF2C563D), "🩺", Color(0xFF81C784))
-                        StgSectionType.CRITICAL_REFERRAL -> Quad(Color(0xFF3D1B1E), Color(0xFF5E2A2E), "⚠️", Color(0xFFE57373))
-                        else -> Quad(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.outlineVariant, "📖", MaterialTheme.colorScheme.onSurface)
-                    }
-                } else {
-                    when (section.type) {
-                        StgSectionType.FIRST_LINE -> Quad(Color(0xFFE8F5E9), Color(0xFFCDEAD8), "🟢", Color(0xFF2E7D32))
-                        StgSectionType.SECOND_LINE -> Quad(Color(0xFFE3F2FD), Color(0xFFBBDEFB), "🔵", Color(0xFF1565C0))
-                        StgSectionType.THIRD_LINE, StgSectionType.OTHER_MEDICINES -> Quad(Color(0xFFE0F2F1), Color(0xFFB2DFDB), "💊", Color(0xFF008099))
-                        StgSectionType.BASELINE_TESTS -> Quad(Color(0xFFEDE7F6), Color(0xFFD1C4E9), "📊", Color(0xFF512DA8))
-                        StgSectionType.NON_DRUG_CARE -> Quad(Color(0xFFE8F5E9), Color(0xFFCDEAD8), "🩺", Color(0xFF2E7D32))
-                        StgSectionType.CRITICAL_REFERRAL -> Quad(Color(0xFFFFEBEE), Color(0xFFFFCDD2), "⚠️", Color(0xFFC62828))
-                        else -> Quad(Color.White, Color(0xFFE6EEF2), "📖", Color(0xFF002B36))
-                    }
-                }
-
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, borderColor),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    modifier = Modifier.fillMaxWidth()
+            } else {
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(iconEmoji, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = section.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = titleColor
-                            )
-                        }
-                        Text(
-                            text = section.content,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            lineHeight = 22.sp
-                        )
-                    }
+                    textBlocks.forEach { block -> StgFormattedTextBlock(block) }
                 }
             }
         }
     }
 }
 
-private data class Quad(val bg: Color, val border: Color, val emoji: String, val titleColor: Color)
+private enum class StgTextKind { CHAPTER, TITLE, SECTION, SUBHEADING, BULLET, NOTE, WARNING, PARAGRAPH }
+
+private data class StgTextBlock(
+    val text: String,
+    val kind: StgTextKind,
+    val label: String? = null
+)
+
+private val stgChapterPattern = Regex("^CHAPTER\\s+.+$", RegexOption.IGNORE_CASE)
+private val stgSectionPattern = Regex("^\\d+(?:\\.\\d+)+\\s+.+$")
+private val stgRomanHeadingPattern = Regex("^(?:i{1,3}|iv|v|vi{0,3}|ix|x)\\.\\s+.+$", RegexOption.IGNORE_CASE)
+private val stgBulletPattern = Regex("^[•●▪◦*–—-]\\s*(.+)$")
+private val stgLabelPattern = Regex("^(NOTE|WARNING|CAUTION|IMPORTANT|CONTRAINDICATIONS?|PRECAUTIONS?)\\b\\s*[:.\\-]?\\s*(.*)$", RegexOption.IGNORE_CASE)
+private val stgMedicinePattern = Regex(
+    "\\b(?:" + listOf(
+        "acetazolamide", "acyclovir", "adrenaline", "albendazole", "amitriptyline", "amlodipine",
+        "amoxicillin", "ampicillin", "artemether-lumefantrine", "artesunate", "aspirin", "atenolol",
+        "atropine", "azithromycin", "benzathine penicillin", "benzylpenicillin", "calcium gluconate",
+        "carbamazepine", "cefadroxil", "cefixime", "cefotaxime", "ceftriaxone", "cefuroxime",
+        "chloramphenicol", "chlorhexidine", "chlorpheniramine", "ciprofloxacin", "clindamycin",
+        "clotrimazole", "cloxacillin", "co-trimoxazole", "dexamethasone", "diazepam", "diclofenac",
+        "digoxin", "doxycycline", "efavirenz", "enalapril", "erythromycin", "ethambutol", "fluconazole",
+        "fluoxetine", "folic acid", "furosemide", "gentamicin", "glibenclamide", "glucose", "haloperidol",
+        "heparin", "hydralazine", "hydrocortisone", "ibuprofen", "insulin", "isoniazid", "itraconazole",
+        "ivermectin", "ketamine", "ketoconazole", "labetalol", "lamivudine", "levetiracetam", "lidocaine",
+        "lignocaine", "lithium", "loratadine", "losartan", "magnesium sulfate", "mebendazole", "metformin",
+        "methotrexate", "metoclopramide", "metronidazole", "miconazole", "morphine", " naloxone ",
+        "nevirapine", "nifedipine", "nitrofurantoin", "omeprazole", "ondansetron", "oxygen", "oxytocin",
+        "paracetamol", "penicillin", "phenobarbital", "phenytoin", "prednisolone", "primaquine",
+        "promethazine", "propranolol", "pyrazinamide", "quinine", "rifampicin", "salbutamol", "sertraline",
+        "sodium bicarbonate", "sodium chloride", "spironolactone", "sulfadoxine-pyrimethamine", "tenofovir",
+        "tetracycline", "thiamine", "tramadol", "trimethoprim", "zidovudine", "zinc"
+    ).map { Regex.escape(it.trim()) }.sortedByDescending { it.length }.joinToString("|") + ")\\b",
+    RegexOption.IGNORE_CASE
+)
+private val stgNumberPattern = Regex("\\b\\d+(?:[.,]\\d+)?\\b")
+
+private fun parseStgTextBlocks(source: String): List<StgTextBlock> {
+    val blocks = mutableListOf<StgTextBlock>()
+    val paragraph = StringBuilder()
+
+    fun flushParagraph() {
+        if (paragraph.isEmpty()) return
+        val text = paragraph.toString().trim()
+        if (text.isNotEmpty()) blocks += classifyStgText(text)
+        paragraph.clear()
+    }
+
+    source.lines().forEach { rawLine ->
+        val line = rawLine.replace(Regex("\\s+"), " ").trim()
+        if (line.isEmpty()) {
+            flushParagraph()
+            return@forEach
+        }
+
+        val bullet = stgBulletPattern.matchEntire(line)
+        val label = stgLabelPattern.matchEntire(line)
+        val structural = bullet != null || label != null ||
+            stgChapterPattern.matches(line) || stgSectionPattern.matches(line) ||
+            stgRomanHeadingPattern.matches(line) || isStgAllCapsHeading(line)
+
+        if (!structural) {
+            if (paragraph.isNotEmpty()) paragraph.append(' ')
+            paragraph.append(line)
+            return@forEach
+        }
+
+        flushParagraph()
+        when {
+            bullet != null -> blocks += StgTextBlock(bullet.groupValues[1].trim(), StgTextKind.BULLET)
+            label != null -> {
+                val labelText = label.groupValues[1].uppercase(Locale.ROOT)
+                val body = label.groupValues[2].trim()
+                val kind = if (labelText in setOf("NOTE", "IMPORTANT")) StgTextKind.NOTE else StgTextKind.WARNING
+                blocks += StgTextBlock(body, kind, labelText)
+            }
+            else -> blocks += classifyStgText(line)
+        }
+    }
+    flushParagraph()
+    return blocks
+}
+
+private fun classifyStgText(text: String): StgTextBlock {
+    if (stgChapterPattern.matches(text)) return StgTextBlock(text, StgTextKind.CHAPTER)
+    if (stgSectionPattern.matches(text)) return StgTextBlock(text, StgTextKind.SECTION)
+    if (isStgAllCapsHeading(text)) return StgTextBlock(text, StgTextKind.TITLE)
+    if (stgRomanHeadingPattern.matches(text) || isStgShortHeading(text)) {
+        return StgTextBlock(text, StgTextKind.SUBHEADING)
+    }
+    val warning = Regex("\\b(?:warning|caution|contraindication|precaution|do not|must not|avoid)\\b", RegexOption.IGNORE_CASE)
+    if (warning.containsMatchIn(text)) return StgTextBlock(text, StgTextKind.WARNING, "SAFETY NOTE")
+    return StgTextBlock(text, StgTextKind.PARAGRAPH)
+}
+
+private fun isStgAllCapsHeading(text: String): Boolean =
+    text.length <= 110 && text.any(Char::isLetter) && text == text.uppercase(Locale.ROOT) &&
+        text.count(Char::isWhitespace) >= 1 && !stgChapterPattern.matches(text)
+
+private fun isStgShortHeading(text: String): Boolean =
+    text.length in 3..42 && text.count(Char::isWhitespace) in 1..5 &&
+        text.firstOrNull()?.isUpperCase() == true &&
+        text.lastOrNull() !in listOf('.', ',', ';', ':', '?', '!') &&
+        !text.contains("•")
+
+@Composable
+private fun StgFormattedTextBlock(block: StgTextBlock) {
+    val scheme = MaterialTheme.colorScheme
+    val body = stgAnnotatedText(block.text, scheme.primary, scheme.tertiary)
+    when (block.kind) {
+        StgTextKind.CHAPTER -> Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = scheme.primaryContainer,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = block.text,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onPrimaryContainer
+            )
+        }
+        StgTextKind.TITLE -> Text(
+            text = body,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = scheme.onSurface,
+            lineHeight = 29.sp
+        )
+        StgTextKind.SECTION -> Text(
+            text = body,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = scheme.onSurface,
+            lineHeight = 28.sp
+        )
+        StgTextKind.SUBHEADING -> Text(
+            text = body,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.primary,
+            lineHeight = 25.sp
+        )
+        StgTextKind.BULLET -> Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Text("•", color = scheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = body,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+                color = scheme.onSurface,
+                lineHeight = 25.sp
+            )
+        }
+        StgTextKind.NOTE, StgTextKind.WARNING -> {
+            val isWarning = block.kind == StgTextKind.WARNING
+            val container = if (isWarning) scheme.errorContainer else scheme.tertiaryContainer
+            val content = if (isWarning) scheme.onErrorContainer else scheme.onTertiaryContainer
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = container,
+                border = BorderStroke(1.dp, if (isWarning) scheme.error.copy(alpha = 0.35f) else scheme.tertiary.copy(alpha = 0.3f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = block.label ?: if (isWarning) "CAUTION" else "NOTE",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isWarning) scheme.error else scheme.tertiary
+                    )
+                    if (block.text.isNotBlank()) {
+                        Text(
+                            text = body,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = content,
+                            lineHeight = 24.sp
+                        )
+                    }
+                }
+            }
+        }
+        StgTextKind.PARAGRAPH -> Text(
+            text = body,
+            style = MaterialTheme.typography.bodyLarge,
+            color = scheme.onSurface,
+            lineHeight = 25.sp
+        )
+    }
+}
+
+private fun stgAnnotatedText(text: String, medicineColor: Color, doseColor: Color) = buildAnnotatedString {
+    append(text)
+    stgNumberPattern.findAll(text).forEach { match ->
+        addStyle(SpanStyle(color = doseColor, fontWeight = FontWeight.SemiBold), match.range.first, match.range.last + 1)
+    }
+    stgMedicinePattern.findAll(text).forEach { match ->
+        addStyle(SpanStyle(color = medicineColor, fontWeight = FontWeight.Bold), match.range.first, match.range.last + 1)
+    }
+    Regex("^\\d+(?:\\.\\d+)*").find(text)?.let { match ->
+        addStyle(SpanStyle(color = medicineColor, fontWeight = FontWeight.ExtraBold), match.range.first, match.range.last + 1)
+    }
+}
 
 @Preview(showBackground = true)
 @Composable
