@@ -3,4 +3,7 @@
     <cache-path
         name="shared_health_tips"
         path="shared_health_tips/" />
+    <cache-path
+        name="downloaded_apks"
+        path="." />
 </paths>
