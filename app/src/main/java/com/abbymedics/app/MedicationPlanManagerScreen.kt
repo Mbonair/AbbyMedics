@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -78,8 +81,14 @@ import com.abbymedics.app.data.courseEndDateKey
 import com.abbymedics.app.data.effectiveStartDateKey
 import com.abbymedics.app.data.isOnCourse
 import com.abbymedics.app.data.isScheduledOn
+import com.abbymedics.app.data.ClockTime
+import com.abbymedics.app.data.normalizePlanTimes
+import com.abbymedics.app.data.parseClockTime
 import com.abbymedics.app.data.sampleTimes
+import com.abbymedics.app.data.scheduledSecondOfDay
+import com.abbymedics.app.data.suggestNextDoseTime
 import com.abbymedics.app.data.todayDateKey
+import com.abbymedics.app.reminders.DemoReminderScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -131,7 +140,11 @@ internal fun MedicationPlanManagerScreen(
     var exampleDoseText by rememberSaveable { mutableStateOf("") }
     var exampleForm by rememberSaveable { mutableStateOf("") }
     var exampleRoute by rememberSaveable { mutableStateOf("") }
-    var timesText by rememberSaveable { mutableStateOf("06:00, 14:00, 22:00") }
+    var doseTimesCsv by rememberSaveable { mutableStateOf("06:00:00,14:00:00,22:00:00") }
+    var selectedDoseIndex by rememberSaveable { mutableIntStateOf(0) }
+    var reminderLeadMinutes by remember(context) {
+        mutableIntStateOf(DemoReminderScheduler.advanceMinutes(context))
+    }
     var selectedWeekdaysCsv by rememberSaveable {
         mutableStateOf("MON,TUE,WED,THU,FRI,SAT,SUN")
     }
@@ -166,7 +179,8 @@ internal fun MedicationPlanManagerScreen(
         exampleDoseText = ""
         exampleForm = ""
         exampleRoute = ""
-        timesText = "06:00, 14:00, 22:00"
+        doseTimesCsv = "06:00:00,14:00:00,22:00:00"
+        selectedDoseIndex = 0
         selectedWeekdaysCsv = "MON,TUE,WED,THU,FRI,SAT,SUN"
         startDateKey = todayDateKey()
         courseLengthDaysText = ""
@@ -213,7 +227,7 @@ internal fun MedicationPlanManagerScreen(
             title = { Text("Medication plan saved successfully") },
             text = {
                 Text(
-                    "'$planName' has been successfully saved. Alarms are automatically set to remind you with 15, 10, and 5-minute countdowns before each scheduled dose. Please remember to follow your treatment plan on time to stay healthy and strong, warrior!"
+                    "'$planName' has been successfully saved. Alarms are aligned with your phone's clock and set to alert you every 5 minutes starting $reminderLeadMinutes minutes before each dose, plus an exact-time alarm. Please follow your treatment plan on time to stay healthy and strong, warrior!"
                 )
             },
             confirmButton = {
@@ -553,14 +567,44 @@ internal fun MedicationPlanManagerScreen(
                         )
                     }
 
-                    // Field 6: Scheduled times
-                    MedicineFormField(
-                        value = timesText,
-                        onValueChange = { timesText = it },
-                        label = "Scheduled times",
-                        placeholder = "e.g., 06:00, 14:00, 22:00",
-                        leadingIconText = "⏰",
-                        supportingText = "Separate times with commas, for example 08:00, 12:00, 20:00."
+                    // Field 6: Dynamic wheel clock dose time picker (Hours : Minutes : Seconds)
+                    val currentDoseTimes = doseTimesCsv
+                        .split(',')
+                        .mapNotNull(::parseClockTime)
+                        .ifEmpty { listOf(ClockTime(6, 0, 0)) }
+                    ScheduledDoseTimesEditor(
+                        doseTimes = currentDoseTimes,
+                        selectedDoseIndex = selectedDoseIndex,
+                        leadMinutes = reminderLeadMinutes,
+                        onSelectDoseIndex = { selectedDoseIndex = it },
+                        onUpdateDoseTime = { index, updatedTime ->
+                            val updatedList = currentDoseTimes.toMutableList().apply {
+                                if (index in indices) this[index] = updatedTime
+                            }
+                            doseTimesCsv = updatedList.joinToString(",") { it.formatPadded24h() }
+                            status = null
+                        },
+                        onAddDose = {
+                            val nextDose = suggestNextDoseTime(currentDoseTimes)
+                            val updatedList = currentDoseTimes + nextDose
+                            doseTimesCsv = updatedList.joinToString(",") { it.formatPadded24h() }
+                            selectedDoseIndex = updatedList.lastIndex
+                            status = null
+                        },
+                        onRemoveDose = { index ->
+                            if (currentDoseTimes.size > 1 && index in currentDoseTimes.indices) {
+                                val updatedList = currentDoseTimes.toMutableList().apply {
+                                    removeAt(index)
+                                }
+                                doseTimesCsv = updatedList.joinToString(",") { it.formatPadded24h() }
+                                selectedDoseIndex = selectedDoseIndex.coerceAtMost(updatedList.lastIndex)
+                                status = null
+                            }
+                        },
+                        onLeadMinutesChange = { minutes ->
+                            reminderLeadMinutes = minutes
+                            DemoReminderScheduler.updateAdvanceMinutes(context, minutes, plans)
+                        }
                     )
 
                     // Schedule days (7 equal-width day pills)
@@ -644,7 +688,8 @@ internal fun MedicationPlanManagerScreen(
                     // Save Action Button
                     Button(
                         onClick = {
-                            val parsedTimes = parsePlanTimes(timesText)
+                            val rawDoseTimes = doseTimesCsv.split(',').mapNotNull(::parseClockTime)
+                            val parsedTimes = normalizePlanTimes(rawDoseTimes)
                             val parsedDuration = courseLengthDaysText
                                 .takeIf(String::isNotBlank)
                                 ?.toIntOrNull()
@@ -655,7 +700,7 @@ internal fun MedicationPlanManagerScreen(
                                     status = null
                                     allergyBlockMessage = allergyBlock
                                 }
-                                parsedTimes == null -> status = "Enter unique times from 00:00 to 23:59, separated by commas."
+                                parsedTimes == null -> status = "Choose a unique 24-hour time for each dose."
                                 selectedWeekdaysCsv.isBlank() -> status = "Choose at least one scheduled day."
                                 courseLengthDaysText.isNotBlank() &&
                                     (parsedDuration == null || parsedDuration !in 1..3650) ->
@@ -789,7 +834,10 @@ internal fun MedicationPlanManagerScreen(
                     exampleDoseText = plan.exampleDoseText
                     exampleForm = plan.exampleForm
                     exampleRoute = plan.exampleRoute
-                    timesText = plan.sampleTimes().joinToString(", ")
+                    val editTimes = plan.sampleTimes().mapNotNull(::parseClockTime)
+                        .ifEmpty { listOf(ClockTime(6, 0, 0)) }
+                    doseTimesCsv = editTimes.joinToString(",") { it.formatPadded24h() }
+                    selectedDoseIndex = 0
                     selectedWeekdaysCsv = plan.scheduledDayCodes().joinToString(",")
                     startDateKey = plan.effectiveStartDateKey()
                     courseLengthDaysText = plan.courseDurationDays?.toString().orEmpty()
@@ -1287,8 +1335,12 @@ private fun MedicationPlanManagementCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    plan.sampleTimes().forEach { time ->
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    plan.sampleTimes().sortedBy { scheduledSecondOfDay(it) ?: Int.MAX_VALUE }.forEach { time ->
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.primaryContainer
@@ -1458,7 +1510,7 @@ private fun buildCourseHistoryRows(
     val recordsBySlot = savedEntries.associateBy { it.localDateKey to it.scheduledTime }
     val scheduledSlots = mutableSetOf<Pair<String, String>>()
     val rows = mutableListOf<CourseHistoryRow>()
-    val sampleTimes = plan.sampleTimes().distinct().sorted()
+    val sampleTimes = plan.sampleTimes().distinct().sortedBy { scheduledSecondOfDay(it) ?: Int.MAX_VALUE }
 
     if (startKey <= latestDateKey && sampleTimes.isNotEmpty()) {
         val day = calendarForPlanDate(startKey)
@@ -1558,15 +1610,6 @@ private fun formatPlanDate(dateKey: String, language: AppLanguage): String {
     val date = calendarForPlanDate(dateKey).time
     val locale = if (language == AppLanguage.SWAHILI) Locale.forLanguageTag("sw") else Locale.getDefault()
     return SimpleDateFormat("d MMM yyyy", locale).format(date)
-}
-
-private fun parsePlanTimes(raw: String): List<String>? {
-    val times = raw.split(',').map(String::trim)
-    if (times.isEmpty() || times.any { !it.matches(Regex("(?:[01]\\d|2[0-3]):[0-5]\\d")) }) {
-        return null
-    }
-    if (times.toSet().size != times.size) return null
-    return times.sorted()
 }
 
 @Composable

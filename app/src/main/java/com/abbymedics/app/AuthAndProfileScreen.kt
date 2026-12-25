@@ -8,10 +8,15 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationManagerCompat
+import com.abbymedics.app.data.AbbyMedicsDatabase
+import com.abbymedics.app.reminders.AlarmPermissionsCard
 import com.abbymedics.app.reminders.DailyHealthTipScheduler
 import com.abbymedics.app.reminders.WaterReminderScheduler
 import com.abbymedics.app.reminders.DemoReminderNotifications
 import com.abbymedics.app.reminders.DemoReminderScheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -2280,8 +2285,11 @@ private fun SettingsSubTab(
             }
         }
 
+        AlarmPermissionsCard()
+
         Card(modifier = Modifier.fillMaxWidth()) {
             val context = LocalContext.current
+            val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
             var notificationsGranted by remember {
                 mutableStateOf(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -2383,7 +2391,13 @@ private fun SettingsSubTab(
                         onCheckedChange = { check ->
                             doseRemindersEnabled = check
                             if (check) {
-                                DemoReminderScheduler.enable(context, emptyList())
+                                coroutineScope.launch(Dispatchers.IO) {
+                                    val plans = AbbyMedicsDatabase.getInstance(context)
+                                        .medicationPlanDao()
+                                        .observeAll()
+                                        .first()
+                                    DemoReminderScheduler.enable(context, plans)
+                                }
                             } else {
                                 DemoReminderScheduler.disable(context)
                             }
@@ -2518,6 +2532,8 @@ private fun SettingsSubTab(
                     )
                 }            }
         }
+
+        AppUpdatesSettingsCard()
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(

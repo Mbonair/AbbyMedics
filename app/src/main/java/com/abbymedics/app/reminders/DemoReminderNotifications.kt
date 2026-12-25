@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -15,7 +17,8 @@ import com.abbymedics.app.MainActivity
 import com.abbymedics.app.R
 import com.abbymedics.app.localizedText
 
-private const val CHANNEL_ID = "demo_reminders"
+internal const val REMINDER_CHANNEL_ID = "demo_reminders"
+internal const val EXACT_ALARM_CHANNEL_ID = "dose_exact_alarms"
 internal const val ACTION_MARK_DEMO_DOSE_TAKEN =
     "com.abbymedics.app.reminders.action.MARK_DEMO_DOSE_TAKEN"
 internal const val ACTION_REMIND_DEMO_DOSE_LATER =
@@ -72,12 +75,12 @@ object DemoReminderNotifications {
         val notifications = NotificationManagerCompat.from(appContext)
         if (!notifications.areNotificationsEnabled()) return false
 
-        val publicNotification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+        val publicNotification = NotificationCompat.Builder(appContext, REMINDER_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Abby Medics")
             .setContentText(localizedText(language, "Open the app to view your reminder."))
             .build()
-        val builder = NotificationCompat.Builder(appContext, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(appContext, REMINDER_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(localizedTitle)
             .setContentText(localizedMessage)
@@ -188,11 +191,17 @@ object DemoReminderNotifications {
         )
     }
 
+    fun ensureNotificationChannel(context: Context) {
+        createNotificationChannel(context.applicationContext)
+    }
+
     private fun createNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val language = AppLanguagePreferences.load(context)
-            val channel = NotificationChannel(
-                CHANNEL_ID,
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+
+            val reminderChannel = NotificationChannel(
+                REMINDER_CHANNEL_ID,
                 localizedText(language, "Medication Dose Reminders"),
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
@@ -203,8 +212,30 @@ object DemoReminderNotifications {
                 enableVibration(true)
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             }
-            context.getSystemService(NotificationManager::class.java)
-                .createNotificationChannel(channel)
+            manager.createNotificationChannel(reminderChannel)
+
+            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val alarmAudioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val exactAlarmChannel = NotificationChannel(
+                EXACT_ALARM_CHANNEL_ID,
+                localizedText(language, "Medication Dose Alarms"),
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = localizedText(
+                    language,
+                    "Exact-time full-screen alarms when a scheduled medication dose is due"
+                )
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 600, 300, 600)
+                setSound(alarmUri, alarmAudioAttrs)
+                setBypassDnd(true)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            }
+            manager.createNotificationChannel(exactAlarmChannel)
         }
     }
 }

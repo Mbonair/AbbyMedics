@@ -40,6 +40,7 @@ private const val COUNTDOWN_WORK_PREFIX = "abby_demo_medication_countdown"
 private const val REMINDER_WORK_TAG = "abby_demo_medication_reminders"
 private const val SNOOZE_WORK_PREFIX = "abby_demo_snoozed_reminder"
 private const val ADVANCE_MINUTES_KEY = "reminder_advance_minutes"
+private const val SCHEDULED_ALARM_KEYS = "scheduled_alarm_keys"
 private const val MISSED_DOSE_TRACKING_STARTED_AT_KEY = "missed_dose_tracking_started_at"
 private const val LEGACY_WORK_PREFIX = "abby_demo_reminder"
 private const val DEFAULT_ADVANCE_MINUTES = 15
@@ -78,6 +79,7 @@ object DemoReminderScheduler {
 
     fun enable(context: Context, plans: List<MedicationPlanEntity>) {
         val appContext = context.applicationContext
+        DemoReminderNotifications.ensureNotificationChannel(appContext)
         val workManager = WorkManager.getInstance(appContext)
         val todayKey = todayDateKey()
         val activePlans = plans.filter { plan ->
@@ -88,11 +90,13 @@ object DemoReminderScheduler {
         DemoMedication.SAMPLE_TIMES.forEach { time ->
             workManager.cancelUniqueWork(legacyWorkName(time))
         }
+        cancelAllTrackedAlarms(appContext)
         preferences(appContext).edit().putBoolean(REMINDERS_ENABLED, true).apply()
 
+        val now = System.currentTimeMillis()
         activePlans.forEach { plan ->
             plan.sampleTimes().forEach { scheduledTime ->
-                scheduleAlarmsForOccurrence(appContext, plan, scheduledTime, System.currentTimeMillis())
+                scheduleAlarmsForOccurrence(appContext, plan, scheduledTime, now)
             }
         }
     }
@@ -187,6 +191,29 @@ object DemoReminderScheduler {
         DemoMedication.SAMPLE_TIMES.forEach { time ->
             workManager.cancelUniqueWork(legacyWorkName(time))
         }
+        cancelAllTrackedAlarms(appContext)
+    }
+
+    internal fun recordScheduledAlarmKey(context: Context, key: String) {
+        val prefs = preferences(context)
+        synchronized(prefs) {
+            val existing = prefs.getStringSet(SCHEDULED_ALARM_KEYS, emptySet())
+                ?.toMutableSet() ?: mutableSetOf()
+            existing.add(key)
+            prefs.edit().putStringSet(SCHEDULED_ALARM_KEYS, existing).apply()
+        }
+    }
+
+    private fun cancelAllTrackedAlarms(context: Context) {
+        val prefs = preferences(context)
+        val savedKeys = synchronized(prefs) {
+            val copy = prefs.getStringSet(SCHEDULED_ALARM_KEYS, emptySet())?.toSet().orEmpty()
+            prefs.edit().remove(SCHEDULED_ALARM_KEYS).apply()
+            copy
+        }
+        savedKeys.forEach { key ->
+            AlarmReceiver.cancelScheduledAlarm(context, key)
+        }
     }
 
     private fun preferences(context: Context) =
@@ -266,63 +293,39 @@ internal fun scheduleAlarmsForOccurrence(
     val occurrence = findNextScheduledOccurrence(plan, scheduledTime, afterMillis) ?: return
     val dueAtMillis = occurrence.dueAtMillis
     val now = System.currentTimeMillis()
+    val advanceMinutes = DemoReminderScheduler.advanceMinutes(context)
+        .coerceIn(REMINDER_REPEAT_MINUTES, 60)
 
     val strength = plan.strength
     val dosageInstructions = plan.exampleDoseText.ifBlank { "Take as prescribed" }
     val route = plan.exampleRoute.ifBlank { "Oral" }
 
-    // 15 minutes before
-    val t15 = dueAtMillis - 15 * 60 * 1000L
-    if (t15 > now) {
-        AlarmReceiver.scheduleExactAlarm(
-            context = context,
-            triggerAtMillis = t15,
-            medicationId = plan.id,
-            medicationName = plan.name,
-            strength = strength,
-            dosageInstructions = dosageInstructions,
-            scheduledTime = scheduledTime,
-            route = route,
-            isPreReminder = true,
-            minutesBefore = 15
-        )
+    // Pre-dose reminders every 5 minutes from the user's configured lead time down to 5 minutes before
+    val leadOffsets = generateSequence(advanceMinutes) { it - REMINDER_REPEAT_MINUTES }
+        .takeWhile { it >= REMINDER_REPEAT_MINUTES }
+        .toList()
+    leadOffsets.forEach { minutesBefore ->
+        val triggerAt = dueAtMillis - TimeUnit.MINUTES.toMillis(minutesBefore.toLong())
+        if (triggerAt > now) {
+            AlarmReceiver.scheduleExactAlarm(
+                context = context,
+                triggerAtMillis = triggerAt,
+                medicationId = plan.id,
+                medicationName = plan.name,
+                strength = strength,
+                dosageInstructions = dosageInstructions,
+                scheduledTime = scheduledTime,
+                route = route,
+                isPreReminder = true,
+                minutesBefore = minutesBefore,
+                dateKey = occurrence.dateKey
+            )?.let { key ->
+                DemoReminderScheduler.recordScheduledAlarmKey(context, key)
+            }
+        }
     }
 
-    // 10 minutes before
-    val t10 = dueAtMillis - 10 * 60 * 1000L
-    if (t10 > now) {
-        AlarmReceiver.scheduleExactAlarm(
-            context = context,
-            triggerAtMillis = t10,
-            medicationId = plan.id,
-            medicationName = plan.name,
-            strength = strength,
-            dosageInstructions = dosageInstructions,
-            scheduledTime = scheduledTime,
-            route = route,
-            isPreReminder = true,
-            minutesBefore = 10
-        )
-    }
-
-    // 5 minutes before
-    val t5 = dueAtMillis - 5 * 60 * 1000L
-    if (t5 > now) {
-        AlarmReceiver.scheduleExactAlarm(
-            context = context,
-            triggerAtMillis = t5,
-            medicationId = plan.id,
-            medicationName = plan.name,
-            strength = strength,
-            dosageInstructions = dosageInstructions,
-            scheduledTime = scheduledTime,
-            route = route,
-            isPreReminder = true,
-            minutesBefore = 5
-        )
-    }
-
-    // Exact time
+    // Exact dose alarm aligned to the phone's clock (supports HH:mm and HH:mm:ss)
     if (dueAtMillis > now) {
         AlarmReceiver.scheduleExactAlarm(
             context = context,
@@ -334,8 +337,11 @@ internal fun scheduleAlarmsForOccurrence(
             scheduledTime = scheduledTime,
             route = route,
             isPreReminder = false,
-            minutesBefore = 0
-        )
+            minutesBefore = 0,
+            dateKey = occurrence.dateKey
+        )?.let { key ->
+            DemoReminderScheduler.recordScheduledAlarmKey(context, key)
+        }
     }
 }
 
@@ -367,15 +373,14 @@ private fun findNextScheduledOccurrence(
 
 internal fun scheduledAtMillis(dateKey: String, scheduledTime: String): Long? {
     val dateParts = dateKey.split("-").mapNotNull(String::toIntOrNull)
-    val timeParts = scheduledTime.split(":").mapNotNull(String::toIntOrNull)
-    if (dateParts.size != 3 || timeParts.size != 2) return null
+    val parsedTime = com.abbymedics.app.data.parseClockTime(scheduledTime) ?: return null
+    if (dateParts.size != 3) return null
     val (year, month, day) = dateParts
-    val (hour, minute) = timeParts
-    if (month !in 1..12 || day !in 1..31 || hour !in 0..23 || minute !in 0..59) return null
+    if (month !in 1..12 || day !in 1..31) return null
     val calendar = Calendar.getInstance().apply {
         isLenient = false
         clear()
-        set(year, month - 1, day, hour, minute, 0)
+        set(year, month - 1, day, parsedTime.hour, parsedTime.minute, parsedTime.second)
         set(Calendar.MILLISECOND, 0)
     }
     return runCatching { calendar.timeInMillis }.getOrNull()

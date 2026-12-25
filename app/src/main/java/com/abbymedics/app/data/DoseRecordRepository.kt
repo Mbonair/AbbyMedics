@@ -189,11 +189,12 @@ class DoseRecordRepository(
 
         private fun scheduledAtMillis(dateKey: String, time: String): Long? {
             val date = localDateCalendar(dateKey) ?: return null
-            val parts = time.split(":").mapNotNull(String::toIntOrNull)
-            if (parts.size != 2 || parts[0] !in 0..23 || parts[1] !in 0..59) return null
+            val parsed = parseClockTime(time) ?: return null
             return (date.clone() as Calendar).apply {
-                set(Calendar.HOUR_OF_DAY, parts[0])
-                set(Calendar.MINUTE, parts[1])
+                set(Calendar.HOUR_OF_DAY, parsed.hour)
+                set(Calendar.MINUTE, parsed.minute)
+                set(Calendar.SECOND, parsed.second)
+                set(Calendar.MILLISECOND, 0)
             }.timeInMillis
         }
     }

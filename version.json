@@ -1,6 +1,6 @@
 {
-  "versionCode": 4,
-  "versionName": "2.1.0",
+  "versionCode": 5,
+  "versionName": "2.2.0",
   "apkUrl": "https://github.com/Mbonair/AbbyMedics/raw/master/download/app-release.apk",
-  "releaseNotes": "Added 15m/10m/5m pre-reminders, exact alarms with fallback safety, and success popup notifications."
+  "releaseNotes": "Added HH:MM:SS clock wheel picker for dynamic doses, live next-dose countdown timer, Clock-style full-screen pre-dose and exact alarms with animated care cards, Alarm Permissions & App Updates in Settings."
 }

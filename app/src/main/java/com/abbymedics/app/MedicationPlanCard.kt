@@ -38,7 +38,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,7 +57,13 @@ import com.abbymedics.app.data.DOSE_OUTCOME_NOT_TAKEN
 import com.abbymedics.app.data.DOSE_OUTCOME_SKIPPED
 import com.abbymedics.app.data.DOSE_OUTCOME_TAKEN
 import com.abbymedics.app.data.MedicationPlanEntity
+import com.abbymedics.app.data.currentSecondOfDay
 import com.abbymedics.app.data.sampleTimes
+import com.abbymedics.app.data.scheduledSecondOfDay
+import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 internal fun ActiveMedicationCard(
@@ -74,12 +82,21 @@ internal fun ActiveMedicationCard(
     onOpenMedicines: () -> Unit,
     onOpenHistory: () -> Unit
 ) {
-    val scheduledTimes = medication.sampleTimes().sortedBy { homeMinuteOfDay(it) ?: Int.MAX_VALUE }
+    val scheduledTimes = medication.sampleTimes().sortedBy { scheduledSecondOfDay(it) ?: Int.MAX_VALUE }
     val pendingTime = if (isScheduledToday) {
         scheduledTimes.firstOrNull { time ->
             todayDoseRecords.none { it.medicationId == medication.id && it.scheduledTime == time }
         }
     } else null
+    var nowSecondOfDay by remember { mutableIntStateOf(currentSecondOfDay()) }
+    LaunchedEffect(pendingTime) {
+        if (pendingTime != null) {
+            while (true) {
+                nowSecondOfDay = currentSecondOfDay()
+                delay(1000.milliseconds)
+            }
+        }
+    }
     var showVisualGuide by remember(medication.id) { mutableStateOf(false) }
     val context = LocalContext.current
     val userProfile = remember { UserProfilePreferences.load(context) }
@@ -139,44 +156,12 @@ internal fun ActiveMedicationCard(
                     )
                 }
 
-                // Next Dose Due Now Badge Card
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "Next dose at",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                            Text(
-                                text = pendingTime?.let(::formatHomeScheduledTime) ?: "06:00 AM",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(50.dp),
-                            color = MaterialTheme.colorScheme.error
-                        ) {
-                            Text(
-                                text = "Due now",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onError,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
+                // Live Next Dose Countdown Badge (hours : minutes : seconds remaining)
+                NextDoseCountdownBadge(
+                    pendingTime = pendingTime,
+                    isScheduledToday = isScheduledToday,
+                    nowSecondOfDay = nowSecondOfDay
+                )
             }
 
             // Plan Name & Active Patient Plan Badge
@@ -398,22 +383,141 @@ private fun MedicationDetailTile(label: String, value: String, modifier: Modifie
 }
 
 private fun formatHomeScheduledTime(time: String): String {
-    val parts = time.split(":")
-    val hour = parts.getOrNull(0)?.toIntOrNull() ?: return time
-    val minute = parts.getOrNull(1)?.toIntOrNull() ?: return time
-    if (hour !in 0..23 || minute !in 0..59) return time
-    val suffix = if (hour < 12) "AM" else "PM"
-    val displayHour = when (val twelveHour = hour % 12) { 0 -> 12; else -> twelveHour }
-    return "%02d:%02d %s".format(displayHour, minute, suffix)
+    val parsed = com.abbymedics.app.data.parseClockTime(time) ?: return time
+    val suffix = if (parsed.hour < 12) "AM" else "PM"
+    val displayHour = when (val twelveHour = parsed.hour % 12) { 0 -> 12; else -> twelveHour }
+    return if (parsed.second == 0) {
+        "%02d:%02d %s".format(Locale.US, displayHour, parsed.minute, suffix)
+    } else {
+        "%02d:%02d:%02d %s".format(Locale.US, displayHour, parsed.minute, parsed.second, suffix)
+    }
 }
 
-private fun homeMinuteOfDay(time: String): Int? {
-    val parts = time.split(":")
-    val hour = parts.getOrNull(0)?.toIntOrNull() ?: return null
-    val minute = parts.getOrNull(1)?.toIntOrNull() ?: return null
-    if (hour !in 0..23 || minute !in 0..59) return null
-    return hour * 60 + minute
+private fun formatCountdownDuration(totalSeconds: Int): String {
+    val absSeconds = abs(totalSeconds)
+    val hours = absSeconds / 3600
+    val minutes = (absSeconds % 3600) / 60
+    val seconds = absSeconds % 60
+    return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
 }
+
+@Composable
+private fun NextDoseCountdownBadge(
+    pendingTime: String?,
+    isScheduledToday: Boolean,
+    nowSecondOfDay: Int
+) {
+    if (pendingTime == null) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f))
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                Text(
+                    text = if (isScheduledToday) "Today's plan" else "Next dose",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Text(
+                    text = if (isScheduledToday) "All done" else "Rest day",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+        }
+        return
+    }
+
+    val targetSecond = scheduledSecondOfDay(pendingTime)
+    val diffSeconds = targetSecond?.let { it - nowSecondOfDay }
+    val isApproaching = diffSeconds != null && diffSeconds in 1..900
+    val isDueNow = diffSeconds != null && diffSeconds in -59..0
+    val isOverdue = diffSeconds != null && diffSeconds < -59
+
+    val containerColor = when {
+        isDueNow || isOverdue -> MaterialTheme.colorScheme.errorContainer
+        isApproaching -> MaterialTheme.colorScheme.tertiaryContainer
+        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+    }
+    val accentColor = when {
+        isDueNow || isOverdue -> MaterialTheme.colorScheme.error
+        isApproaching -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val onAccentColor = when {
+        isDueNow || isOverdue -> MaterialTheme.colorScheme.onError
+        isApproaching -> MaterialTheme.colorScheme.onTertiary
+        else -> MaterialTheme.colorScheme.onPrimary
+    }
+    val topLabel = when {
+        isOverdue -> "Due • ${formatHomeScheduledTime(pendingTime)}"
+        isDueNow -> "Due now • ${formatHomeScheduledTime(pendingTime)}"
+        else -> "Next • ${formatHomeScheduledTime(pendingTime)}"
+    }
+    val countdownText = when {
+        diffSeconds == null -> formatHomeScheduledTime(pendingTime)
+        isDueNow -> "00:00:00"
+        isOverdue -> "+${formatCountdownDuration(diffSeconds)}"
+        else -> formatCountdownDuration(diffSeconds)
+    }
+    val chipText = when {
+        isOverdue -> "Overdue"
+        isDueNow -> "Due now"
+        else -> "Left"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = topLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accentColor,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+                Text(
+                    text = countdownText,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFeatureSettings = "tnum"
+                    ),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(50.dp),
+                color = accentColor
+            ) {
+                Text(
+                    text = chipText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = onAccentColor,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+private fun homeMinuteOfDay(time: String): Int? =
+    com.abbymedics.app.data.scheduledMinuteOfDay(time)
 
 private fun homeCurrentMinuteOfDay(): Int {
     val now = java.util.Calendar.getInstance()
